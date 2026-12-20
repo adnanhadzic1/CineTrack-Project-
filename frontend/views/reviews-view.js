@@ -1,4 +1,4 @@
-/** Reviews: the demo user's reviews, with create / edit / delete. Demo state only. */
+/** Reviews (M4): the logged-in user's own reviews from the API, with create / edit / delete. */
 import { esc, mountPage, formatDate, typeLabel } from '../js/utils/dom.js';
 import { icon } from '../js/components/icons.js';
 import { emptyState } from '../js/components/feedback.js';
@@ -6,7 +6,7 @@ import { posterHtml, starsHtml } from '../js/components/movie-card.js';
 import { confirmDialog } from '../js/components/modal.js';
 import { openReviewForm } from '../js/components/review-form.js';
 import { openTitleDetails } from '../js/components/title-modal.js';
-import { demoToast } from '../js/components/toast.js';
+import { successToast, showError } from '../js/components/toast.js';
 import { renderTemplate, bindText, bindHtml } from '../js/services/template-service.js';
 import { state, getTitle, releaseYear, deleteReview } from '../js/state.js';
 
@@ -71,9 +71,13 @@ export function renderReviewsView(container) {
       const title = getTitle(review.titleId);
       const ok = await confirmDialog({ title: 'Delete this review?', message: `Your review of "${title.title}" will be deleted.`, confirmLabel: 'Delete review' });
       if (ok) {
-        deleteReview(review.id);
-        demoToast('Review deleted');
-        paint();
+        try {
+          await deleteReview(review.id);
+          successToast('Review deleted');
+        } catch (error) {
+          showError(error);
+        }
+        if (page.isConnected) paint();
       }
     }
   });

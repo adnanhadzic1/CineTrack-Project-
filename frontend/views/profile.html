@@ -2,7 +2,7 @@
 <header class="page-head">
   <div>
     <h1 class="page-title">Profile</h1>
-    <p class="muted">Your account details and preferences.</p>
+    <p class="muted">Your account details, saved in CineTrack.</p>
   </div>
 </header>
 
@@ -11,7 +11,6 @@
     <span class="avatar avatar-lg" aria-hidden="true" data-bind="initials"></span>
     <h2 id="summary-title" data-bind="name"></h2>
     <p class="muted" data-bind="email"></p>
-    <p class="profile-bio" data-bind="bio"></p>
     <dl class="profile-facts">
       <div><dt>Role</dt><dd data-bind="role"></dd></div>
       <div><dt>Member since</dt><dd data-bind="memberSince"></dd></div>
@@ -37,31 +36,33 @@
                  aria-describedby="pf-email-error" aria-invalid="false">
           <p class="field-error" id="pf-email-error" hidden></p>
         </div>
-        <div class="field">
-          <label for="pf-bio">Bio <span class="muted">(optional)</span></label>
-          <textarea id="pf-bio" rows="3" aria-describedby="pf-bio-count pf-bio-error" aria-invalid="false"></textarea>
-          <p class="field-hint" id="pf-bio-count"></p>
-          <p class="field-error" id="pf-bio-error" hidden></p>
-        </div>
         <div class="form-actions">
           <button type="submit" class="btn btn-primary">Save changes</button>
           <button type="button" class="btn btn-ghost" id="pf-reset">Reset</button>
         </div>
-        <p class="field-hint">Changes apply to this visit only and are not saved.</p>
       </form>
     </section>
 
-    <section class="panel" aria-labelledby="prefs-title">
-      <h2 id="prefs-title" class="panel-title">Account preferences</h2>
-      <p class="muted">These options are not available yet.</p>
-      <ul class="pref-list">
-        <li><label><input type="checkbox" disabled> Hide spoilers in reviews</label></li>
-        <li><label><input type="checkbox" disabled> Show ratings on poster cards</label></li>
-        <li><label for="pref-view">Default watchlist view</label>
-          <select id="pref-view" disabled><option>List</option></select></li>
-      </ul>
-      <button type="button" class="btn btn-secondary" disabled>Change password</button>
-      <p class="field-hint">Password changes are not available in the prototype.</p>
+    <section class="panel" aria-labelledby="password-title">
+      <h2 id="password-title" class="panel-title">Change password</h2>
+      <form id="password-form" novalidate>
+        <div class="field">
+          <label for="pw-current">Current password</label>
+          <input id="pw-current" name="pw-current" type="password" autocomplete="current-password"
+                 aria-describedby="pw-current-error" aria-invalid="false">
+          <p class="field-error" id="pw-current-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="pw-new">New password</label>
+          <input id="pw-new" name="pw-new" type="password" autocomplete="new-password"
+                 aria-describedby="pw-new-hint pw-new-error" aria-invalid="false">
+          <p class="field-hint" id="pw-new-hint">At least 8 characters, with a letter and a number.</p>
+          <p class="field-error" id="pw-new-error" hidden></p>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-secondary">Change password</button>
+        </div>
+      </form>
     </section>
   </div>
 </div>

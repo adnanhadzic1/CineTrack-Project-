@@ -1,11 +1,13 @@
 /**
  * App shell: sidebar navigation, top bar (search, user chip) and the footer.
  * The shell is built once; updateNavigation() only refreshes the parts that change.
+ * M4: the Admin link and the role label come from the logged-in user's real role (state.user.role).
+ * Hiding the link is only for convenience: the backend answers 403 to non-admins anyway.
  */
 import { icon } from './icons.js';
 import { esc, initials } from '../utils/dom.js';
 import { navigate } from '../router.js';
-import { state, watchlistStats, setRolePreview } from '../state.js';
+import { state, watchlistStats, isAdmin } from '../state.js';
 
 const NAV_ITEMS = [
   { path: '/dashboard', label: 'Dashboard', icon: 'dashboard' },
@@ -24,7 +26,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && closeMenuOnEscape) closeMenuOnEscape();
 });
 
-export function renderShell(root, { onRoleChange }) {
+export function renderShell(root, { onLogout }) {
   root.innerHTML = `
     <div class="app-shell" id="app-shell">
       <aside class="sidebar" id="sidebar" aria-label="Sidebar">
@@ -43,15 +45,7 @@ export function renderShell(root, { onRoleChange }) {
           </ul>
         </nav>
         <div class="sidebar-footer">
-          <div class="role-preview">
-            <label for="role-preview">Preview role</label>
-            <select id="role-preview">
-              <option value="user">User</option>
-              <option value="admin">Admin</option>
-            </select>
-            <p>Preview only: changes what you see, not what you can do.</p>
-          </div>
-          <a class="nav-link" href="#/login">${icon('logout', 20)}<span>Log out</span></a>
+          <button type="button" class="nav-link" id="logout-btn">${icon('logout', 20)}<span>Log out</span></button>
         </div>
       </aside>
       <div class="sidebar-overlay" id="sidebar-overlay"></div>
@@ -70,7 +64,7 @@ export function renderShell(root, { onRoleChange }) {
         <main id="main" tabindex="-1"><div id="view"></div></main>
 
         <footer class="app-footer">
-          <p><strong>Prototype with sample data.</strong> Titles, posters and ratings are fictional, and changes are not saved when you refresh.</p>
+          <p>CineTrack · your changes are saved to your account. Title details and posters from TMDB: this product uses the TMDB API but is not endorsed or certified by TMDB.</p>
         </footer>
       </div>
     </div>`;
@@ -97,10 +91,7 @@ export function renderShell(root, { onRoleChange }) {
     navigate('/discover', q ? { q } : undefined);
   });
 
-  root.querySelector('#role-preview').addEventListener('change', (event) => {
-    setRolePreview(event.target.value);
-    onRoleChange();
-  });
+  root.querySelector('#logout-btn').addEventListener('click', () => onLogout());
 
   return { view: root.querySelector('#view'), closeMobileNav: () => setOpen(false) };
 }
@@ -111,19 +102,16 @@ export function updateNavigation(path) {
     else link.removeAttribute('aria-current');
   });
 
-  const isAdmin = state.role === 'admin';
-  document.querySelectorAll('[data-admin-only]').forEach((el) => { el.hidden = !isAdmin; });
-
-  const roleSelect = document.getElementById('role-preview');
-  if (roleSelect) roleSelect.value = state.role;
+  const admin = isAdmin();
+  document.querySelectorAll('[data-admin-only]').forEach((el) => { el.hidden = !admin; });
 
   const count = document.getElementById('nav-watch-count');
   if (count) count.textContent = String(watchlistStats().total);
 
   const chip = document.getElementById('user-chip');
-  if (chip) {
+  if (chip && state.user) {
     chip.innerHTML = `
-      <span class="avatar" aria-hidden="true">${esc(initials(state.profile.name))}</span>
-      <span class="user-chip-text"><strong>${esc(state.profile.name)}</strong><small>${isAdmin ? 'Admin preview' : 'Demo user'}</small></span>`;
+      <span class="avatar" aria-hidden="true">${esc(initials(state.user.name))}</span>
+      <span class="user-chip-text"><strong>${esc(state.user.name)}</strong><small>${admin ? 'Administrator' : 'User'}</small></span>`;
   }
 }

@@ -131,7 +131,8 @@ input[aria-invalid='true'], select[aria-invalid='true'], textarea[aria-invalid='
   margin: 0 0 20px; padding: 12px 14px; font-size: 0.9rem; color: var(--text);
   background: rgba(125, 179, 255, 0.1); border: 1px solid rgba(125, 179, 255, 0.35); border-left-width: 4px; border-radius: var(--radius-sm);
 }
-.mock-note { margin-top: 14px; font-size: 0.82rem; color: var(--muted); }
+.notice-error { background: rgba(255, 123, 123, 0.1); border-color: rgba(255, 123, 123, 0.45); border-left-color: var(--danger); }
+.form-note { margin-top: 14px; font-size: 0.82rem; color: var(--muted); }
 
 /* Star input (radio buttons shown as stars; DOM order is 5..1 and flex-direction reverses it) */
 .star-input { display: inline-flex; flex-direction: row-reverse; gap: 2px; }
@@ -177,10 +178,7 @@ input[aria-invalid='true'], select[aria-invalid='true'], textarea[aria-invalid='
 .nav-count { margin-left: auto; min-width: 24px; padding: 1px 8px; font-size: 0.8rem; text-align: center; color: var(--text); background: var(--surface-3); border-radius: 999px; }
 [hidden] { display: none !important; }
 .sidebar-footer { margin-top: auto; display: grid; gap: 12px; }
-.role-preview { padding: 12px; background: var(--bg); border: 1px dashed var(--border); border-radius: var(--radius-sm); }
-.role-preview label { display: block; margin-bottom: 6px; font-size: 0.8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.role-preview select { min-height: 38px; }
-.role-preview p { margin-top: 8px; font-size: 0.75rem; color: var(--muted); }
+button.nav-link { width: 100%; background: none; border: 0; font: inherit; cursor: pointer; text-align: left; } /* the Log out button looks like the links */
 .sidebar-overlay { display: none; }
 
 .app-main { display: flex; flex-direction: column; min-width: 0; min-height: 100vh; }
@@ -295,7 +293,6 @@ input[aria-invalid='true'], select[aria-invalid='true'], textarea[aria-invalid='
 .chip:hover { color: var(--text); border-color: var(--muted); }
 .chip[aria-pressed='true'] { color: var(--accent-strong); border-color: var(--accent); background: rgba(242, 169, 59, 0.12); }
 .results-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 6px 0 16px; color: var(--muted); font-size: 0.9rem; }
-.demo-states { display: flex; align-items: center; gap: 4px; }
 .tmdb-panel { margin-top: 40px; }
 .tmdb-panel .btn { margin: 12px 0 16px; }
 .tmdb-attribution { margin-top: 16px; font-size: 0.8rem; }
@@ -342,15 +339,11 @@ input[aria-invalid='true'], select[aria-invalid='true'], textarea[aria-invalid='
 .profile-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 20px; align-items: start; }
 .profile-summary { text-align: center; }
 .profile-summary h2 { font-size: 1.3rem; }
-.profile-bio { margin: 14px 0; font-size: 0.925rem; }
 .profile-facts { margin: 0; padding-top: 14px; text-align: left; border-top: 1px solid var(--border); }
 .profile-facts div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 0.9rem; }
 .profile-facts dt { color: var(--muted); }
 .profile-facts dd { margin: 0; font-weight: 600; }
 .profile-forms { display: grid; gap: 20px; }
-.pref-list { display: grid; gap: 14px; margin: 16px 0; }
-.pref-list label { display: inline-flex; align-items: center; gap: 10px; }
-.pref-list li > label[for] { display: block; margin-bottom: 6px; font-weight: 600; }
 input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--accent); }
 
 /* ---------- Admin ---------- */

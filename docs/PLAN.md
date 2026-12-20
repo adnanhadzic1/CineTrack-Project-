@@ -55,6 +55,8 @@ Status: implemented on branch `milestone2` (started from the M1 branch `mileston
 - Show the TMDB-powered search in Discover (a first "Search TMDB" panel already exists since M3; M4 should integrate it with the rest of the page).
 - Put authentication in front of the M3 routes; take `userId` from the JWT, not from the request; restrict `/users` and admin actions by role.
 
+**Status:** implemented and tested (see `docs/AI_LOG.md`, Milestone 4): register/login, JWT, `AuthMiddleware`, `RoleMiddleware`, `RequestLogger`, `ErrorHandler`, `logs/info.log` and `logs/error.log`, ownership rules, admin CRUD for all entities, and the frontend fully connected (mock data removed). Not verified: the real TMDB (only a fake TMDB server), MySQL 8 (only MariaDB 10.11), browsers other than Chrome. Decision: the JWT is kept in `localStorage` (trade-off documented in the README).
+
 ## M5 – Frontend MVC, validation, deployment
 
 - Strict MVC split: only service files call the backend; views never call `fetch`.
@@ -70,5 +72,5 @@ Plain HTML/CSS/vanilla JS on the front, and FlightPHP + PDO + MySQL on the back,
 
 - Packagist was not reachable from the development sandbox, so in M3 FlightPHP 3.19.5 was installed from a GitHub clone through a local Composer path repository. No `composer.lock` is committed. The student must run `composer install` once and report any problem.
 - The TMDB integration is untested against the real TMDB. The attribution text is shown, but TMDB's current attribution and logo rules were not verified; check them before M5.
-- The M3 API is open (no authentication) until M4.
+- M4: no rate limiting of login attempts, no server-side logout (a JWT stays valid until it expires), JWT helper written by hand instead of a library. All documented in the README.
 - The LMS topic/repository submission is a manual step for the student.

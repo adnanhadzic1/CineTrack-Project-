@@ -1,60 +1,94 @@
 /**
- * API service. In the final architecture, ONLY files in js/services/ talk to the backend:
+ * API service (Milestone 4). ONLY files in js/services/ and js/state.js talk to the backend:
  *
- *   view -> service (this folder) -> fetch() -> FlightPHP route -> middleware -> service -> DAO -> MySQL
+ *   view -> state.js / this file -> fetch() (AJAX) -> FlightPHP route -> middleware -> service -> DAO -> MySQL
  *
- * Milestone 3: the backend exists, but the app is still connected to it in ONE place only:
- * searchExternalTitles() below (the "Search TMDB" panel on Discover). Everything else still uses the mock
- * data, so apiRequest() stays switched off (API_CONFIG.enabled = false) until M4 connects the rest.
+ * Every request goes through apiRequest(), which
+ *   - adds the JWT in the header  Authorization: Bearer <token>  when the user is logged in,
+ *   - turns every error answer into an ApiError with the HTTP status and the backend's message,
+ *   - on 401 with a token (expired, invalid, account deactivated): forgets the token and opens the login page.
+ * A 403 is NOT handled here: the caller shows a permission message (see showError() in components/toast.js).
  *
- * Planned usage from M4:
- *   const titles = await apiRequest('/titles?search=moon');
- *   const created = await apiRequest('/watchlist-items', { method: 'POST', body: { userId: 1, titleId: 5 } });
+ * Where the token is kept: localStorage, so a page refresh keeps you logged in until the token expires
+ * (jwt.ttl_seconds on the server, 1 hour by default). Log out removes it. Because any script on the page could
+ * read localStorage, the app never inserts unescaped user text into the page (see esc() in utils/dom.js).
  */
 
 export const API_CONFIG = {
-  enabled: false,                 // set to true in M4, when the backend is connected
   baseUrl: 'http://localhost:8001', // the FlightPHP backend (php -S localhost:8001 -t backend/public)
 };
 
-export class ApiNotAvailableError extends Error {
-  constructor() {
-    super('The CineTrack API is not connected to this part of the app yet (planned for Milestone 4).');
-    this.name = 'ApiNotAvailableError';
+const TOKEN_KEY = 'cinetrack.token';
+
+export class ApiError extends Error {
+  constructor(message, status, fieldErrors = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;           // 0 = the backend could not be reached
+    this.fieldErrors = fieldErrors; // for 400 answers, e.g. { email: 'must be a valid e-mail address' }
   }
 }
 
+// ---- token ----
+export function getToken() {
+  try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
+}
+export function saveToken(token) {
+  try { localStorage.setItem(TOKEN_KEY, token); } catch { /* storage blocked: the login lasts until the page is closed */ }
+}
+export function clearToken() {
+  try { localStorage.removeItem(TOKEN_KEY); } catch { /* nothing to remove */ }
+}
+
+// app.js registers what should happen when the session ends (clear the data, show the login page).
+let onSessionExpired = () => {};
+export function setSessionExpiredHandler(handler) { onSessionExpired = handler; }
+
 /**
- * Single place that will attach the JWT and handle 401/403 responses (M4).
- * The token must be kept in memory or a secure storage choice made in M4 - never hard-coded here.
+ * Sends one AJAX request and returns the "data" part of the answer {"success": true, "data": ..., "message": ...}.
+ *   const titles = await apiRequest('/titles');
+ *   const item = await apiRequest('/watchlist-items', { method: 'POST', body: { titleId: 5 } });
  */
 export async function apiRequest(path, { method = 'GET', body = null } = {}) {
-  if (!API_CONFIG.enabled || !API_CONFIG.baseUrl) throw new ApiNotAvailableError();
+  const token = getToken();
+  const headers = { Accept: 'application/json' };
+  if (body !== null) headers['Content-Type'] = 'application/json';
+  if (token) headers.Authorization = `Bearer ${token}`;
 
-  const response = await fetch(`${API_CONFIG.baseUrl}${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: body ? JSON.stringify(body) : null,
-  });
-  if (!response.ok) throw new Error(`Request failed with status ${response.status}`);
-  return response.json();
-}
-
-/**
- * Milestone 3: search TMDB through OUR backend (GET /external/titles/search).
- * This is the only backend call in the frontend so far; the rest of the app still uses mock data until M4,
- * which is why API_CONFIG.enabled stays false. Returns { results, page, totalPages, totalResults }.
- */
-export async function searchExternalTitles(query) {
   let response;
   try {
-    response = await fetch(`${API_CONFIG.baseUrl}/external/titles/search?query=${encodeURIComponent(query)}`, {
-      headers: { Accept: 'application/json' },
-    });
+    response = await fetch(`${API_CONFIG.baseUrl}${path}`, { method, headers, body: body !== null ? JSON.stringify(body) : null });
   } catch {
-    throw new Error('The CineTrack backend is not reachable. Start it and try again.');
+    throw new ApiError('The CineTrack server is not reachable. Check that the backend is running and try again.', 0);
   }
-  const body = await response.json().catch(() => null);
-  if (!response.ok || !body?.success) throw new Error(body?.message || `Request failed with status ${response.status}`);
-  return body.data;
+
+  const json = await response.json().catch(() => null);
+  if (response.ok && json?.success) return json.data;
+
+  const error = new ApiError(json?.message || `Request failed with status ${response.status}`, response.status, json?.errors ?? {});
+  if (response.status === 401 && token) {
+    // The token was sent but refused: the session is over. A wrong password at login (no token sent) is not this case.
+    clearToken();
+    error.sessionExpired = true;
+    onSessionExpired(error.message);
+  }
+  throw error;
+}
+
+// ---- authentication ----
+export async function login(email, password) {
+  const data = await apiRequest('/auth/login', { method: 'POST', body: { email, password } });
+  saveToken(data.token);
+  return data.user;
+}
+
+export async function register(name, email, password) {
+  const data = await apiRequest('/auth/register', { method: 'POST', body: { name, email, password } });
+  saveToken(data.token);
+  return data.user;
+}
+
+/** A JWT cannot be cancelled on the server; logging out means forgetting it. */
+export function logout() {
+  clearToken();
 }

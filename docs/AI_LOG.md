@@ -300,3 +300,91 @@ The first version passed a wrong fourth argument (the "is this an update" flag) 
 - [ ] Check TMDB's current attribution and logo rules and adjust the text under the panel if needed.
 - [ ] Read `Validator.php`, one service (for example `ReviewService.php`), one route file and `TmdbService.php` until you can explain the flow Frontend → FlightPHP route → service → DAO → MySQL → JSON, why services are the only layer that calls DAOs, and what `ApiException` is for.
 - [ ] Add your own reflections to the README if the course requires personal ones.
+
+## Milestone 4 – Authentication, authorization, middleware, connected frontend
+
+### AI tool and purpose
+
+- **Tool:** Claude (model Claude Opus 5.5), in a Claude chat session with a Linux sandbox (shell, PHP 8.3.6, MariaDB 10.11, Node.js, headless Chrome through Playwright).
+- **Used for:** implementing the whole of M4 (backend and frontend), writing the tests, running them, and updating the documentation.
+
+### Main prompts and tasks
+
+1. The student first asked to recover an earlier M4 from a different Claude account (commit `7038496`, reported as tested but never pushed). Claude checked the GitHub repository (`git ls-remote`): that commit and a `milestone4` branch did not exist there, and no files had been attached, so nothing could be recovered. Claude did not pretend to have it.
+2. The student then pasted the original M4 prompt and the exact M4 requirements from the official document "Project Requirements, Milestones and Deadlines.docx" (authentication, authorization, middleware, the exact `info.log` / `error.log` contents, connected frontend, AI documentation, configuration and security, a PASS/FAIL checklist), and chose **"implement M4 now from main"** when asked whether to wait for the old work. **This M4 is therefore a new implementation on `main` at `e527bd1`; none of the code of the earlier attempt was used.**
+
+### What the AI produced
+
+| Area | Files |
+|------|-------|
+| Auth backend | `backend/services/AuthService.php`, `backend/services/Jwt.php`, `backend/routes/auth.php` |
+| Middleware | `backend/middleware/AuthMiddleware.php`, `RoleMiddleware.php`, `RequestLogger.php`, `ErrorHandler.php`, `README.md` |
+| Logging | `backend/services/Logger.php`; logging added to `TmdbService.php` and `config/Database.php` |
+| Protection of the M3 routes | all files in `backend/routes/` (`->addMiddleware(...)`, ownership checks), helpers in `routes/helpers.php`, `public/index.php`, `bootstrap.php` |
+| TMDB import | `TitleService::importFromTmdb()`, `POST /external/titles/import`, `posterPath` in TMDB results |
+| Config template | `backend/config/config.example.php` (JWT secret instructions, `app.timezone`) |
+| Frontend | `js/services/api-service.js`, `js/state.js`, `js/app.js` (rewritten); `views/discover-view.js`, `views/admin-view.js`, `views/profile-view.js`, `js/components/title-modal.js` (rewritten); smaller changes in the other views, `navigation.js`, `toast.js`, `review-form.js`, `movie-card.js`, `utils/dom.js`, templates and CSS; `js/data/mock-data.js` deleted |
+| Tests | `backend/tests/auth_test.php` (new), `backend/tests/helpers.php` (new, shared), `backend/tests/api_test.php` (now logs in as the admin, checks the new log files) |
+| Docs | `backend/openapi.yaml` (auth endpoints, bearer security, 401/403 on every protected operation), `README.md`, `backend/README.md`, `docs/PLAN.md`, `AGENTS.md`, this section |
+
+Design decisions the student should be able to explain: the JWT helper is hand-written (Packagist was unreachable in the sandbox, and it keeps the number of libraries low); the token is stored in `localStorage` (simple, survives a refresh; weaker against XSS than an HttpOnly cookie); `AuthMiddleware` reads the user from the database on every request (so deactivation works at once); request logging uses `register_shutdown_function()` (error answers end with `exit`); admins have CRUD on every user's watchlist and reviews (the official requirement), which changes the M1 plan.
+
+### How the results were reviewed and tested
+
+Performed by Claude in its sandbox (not by the student), on MariaDB 10.11 and PHP 8.3.6, with FlightPHP v3.19.5 cloned from GitHub into `backend/vendor` because Packagist was blocked:
+
+- `php -l` on every PHP file and `node --check` on every JavaScript file; a small script that checked that every name imported in the frontend is really exported by the imported module.
+- `php backend/tests/dao_test.php`: 87 passed, 0 failed.
+- `php backend/tests/api_test.php`: 135 passed, 0 failed (all M3 checks, now sent with an admin token, plus two new log checks).
+- `php backend/tests/auth_test.php`: 80 passed, 0 failed (registration, login, JWT tampering/expiry/other secret, every admin-only route as a user = 403, ownership, admin rules, TMDB import, database error and unhandled exception answered as safe JSON, every required log line).
+- **Negative control:** the role check in `RoleMiddleware` was disabled on purpose and `auth_test.php` was run again: it reported 8 failures, so the tests really detect a missing permission check. The file was then restored (`git diff` showed no change).
+- A Playwright script in headless Chrome (**not in the repository**, like in M1) clicked through the real app with the real API and the fake TMDB server, and checked every change in the database afterwards: 53 passed, 0 failed (login errors, JWT on every request, 403 page, watchlist, reviews, TMDB search and import, profile, 401 redirect, every admin CRUD action, registration, no console errors). Screenshots of the dashboard, admin panel, title details and phone layouts were viewed; the M1 design is unchanged.
+- The OpenAPI file was loaded with a YAML parser, every `$ref` was resolved, and the security and response codes of every operation were listed and compared with the routes.
+
+### Cases where the AI made a mistake or produced poor code
+
+All cases below happened in this M4 session.
+
+**Case R – the OpenAPI update forgot 401 on several protected operations (found by listing every operation)**
+1. *What the AI did:* it added `security` and the 401/403 responses with a script that decided "is 401 already there?" by looking at the previous 25 lines. That window reached into the previous operation.
+2. *How it was detected:* a second script listed, for every operation, whether it has `security` and which response codes it has. `GET /users`, `DELETE /titles/{id}`, `PUT /watchlist-items/{id}` and others had a lock but no 401.
+3. *Fix:* the inserted lines were removed and added again by a script that tracks the current operation; the listing was run again and was correct.
+4. *Learned:* a generated change to a long file must be checked with a full listing, not by looking at a few places.
+
+**Case S – a test run changed the sample data in the development database (found by a database query)**
+1. *What the AI did:* for the negative control (above), it disabled the role check and ran `auth_test.php` against the normal development database. Without the check, the "a normal user gets 403" requests really ran, including `DELETE /users/1` and `DELETE /genres/1`.
+2. *How it was detected:* right after the run Claude queried the database: `users` had 4 rows instead of 5, and the query for genre 1 ("Drama") returned nothing.
+3. *Fix:* `database/cinetrack.sql` was imported again and all three test scripts were run again (all passed). A rule was added to `AGENTS.md`: never run deliberately broken code against the real database.
+4. *Learned:* a test that checks "this is forbidden" becomes destructive when the protection is missing; such experiments need a throw-away database.
+
+**Case T – a browser test failed because it read an old message (found with a small debug script)**
+1. *What happened:* the browser test reported "admin creates a user" as failed and then crashed. The test waited for "a toast", but the "Welcome back" toast from the login was still on screen, so it continued before the new user existed.
+2. *How it was detected:* a short script repeated the steps and printed the toast texts: only "Welcome back, Alex Admin!" was there.
+3. *Fix:* the test now removes old toasts after each login. The app code was not changed, because the app was working; this is a test-setup fix, recorded on purpose.
+
+**Case U – a log check in `auth_test.php` tested nothing useful (found while re-reading, before the first run)**
+The first version of the check "error.log: external API failures" asserted that a TMDB **404** was *not* written as a failure. That proves nothing about failures. It was replaced by a real failure (the fake TMDB answers 500, the API answers 502) and a check for the line `External API failure: TMDB GET /search/multi - HTTP 500`.
+
+**Case V – small documentation slips (found from command output)**
+- A `sed` command meant to update the comment at the top of `routes/genres.php` targeted line 1, which is `<?php`, so nothing changed. The printed file head showed it; the command was repeated for line 2.
+- A comment in `routes/titles.php` said "Discover works without logging in", which is wrong for the frontend (every app page needs a login; only the API reads are public). It was corrected.
+- The Python script that was supposed to update `README.md` stopped with a syntax error (a string opened with `"""` and closed with `'''`). Nothing had been written; `git diff` confirmed the file was unchanged, and the README was then written as a whole file.
+
+**Case W – the time-zone line could crash the API without `config.php` (found while re-reading)**
+`bootstrap.php` first called `date_default_timezone_set(Config::get()...)` directly. Without `config.php` this throws before the JSON error handler exists, so PHP could print an HTML error page. It is now wrapped in `try/catch`, and the first request then fails with a clean JSON 500.
+
+### Limitations of this AI-assisted work to be aware of
+
+- The TMDB integration (search, details, import) has still never run against the real TMDB; only the fake server was used.
+- Only MariaDB 10.11, PHP 8.3.6 and Chrome were used. `composer install` from Packagist was not possible in the sandbox; the student must run it.
+- The browser test script is not in the repository.
+- Token in `localStorage`, no server-side logout, no login rate limiting, hand-written JWT class (documented in the README).
+- The earlier M4 from the other Claude account was never seen, so nothing in this log describes it.
+
+### Student review (to be completed by the student – nothing here is recorded as done)
+
+- [ ] Run `cd backend && composer install`, re-import the database, add a JWT secret to `config.php`, and run `dao_test.php`, `api_test.php` and `auth_test.php` on your machine. Write down the results.
+- [ ] Put your real TMDB token in `config.php`, search a title on Discover and click "Add to watchlist". Tell me if anything differs from the fake server.
+- [ ] Do the steps in the README section "Testing login and registration by hand" and keep `tail -f backend/logs/info.log backend/logs/error.log` open while you do it, so you have seen every log line before the defense.
+- [ ] Read `Jwt.php`, `AuthMiddleware.php`, `RoleMiddleware.php`, `routes/watchlist-items.php` and `frontend/js/services/api-service.js` until you can explain: what is in a JWT and why it cannot be changed, where 401 and 403 come from, and why hiding the Admin button is not security.
+- [ ] If your own review finds an AI mistake that is not listed above, add it here in your own words (the course asks for at least two; Cases R–W above are real ones from this session).

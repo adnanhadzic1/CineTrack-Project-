@@ -7,7 +7,7 @@ require_once __DIR__ . '/../dao/UserDao.php';
 /**
  * Business rules for user accounts.
  * Passwords are received as plain text only to be hashed at once; a hash is never sent back.
- * (Login and tokens are added in Milestone 4.)
+ * Login and tokens (M4) live in AuthService, which reuses this class to create and update accounts.
  */
 class UserService
 {

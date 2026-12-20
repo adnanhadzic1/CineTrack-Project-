@@ -3,6 +3,7 @@ require_once __DIR__ . '/ApiException.php';
 require_once __DIR__ . '/Validator.php';
 require_once __DIR__ . '/Format.php';
 require_once __DIR__ . '/TitleGenreService.php';
+require_once __DIR__ . '/TmdbService.php';
 require_once __DIR__ . '/../dao/TitleDao.php';
 require_once __DIR__ . '/../dao/GenreDao.php';
 
@@ -99,6 +100,42 @@ class TitleService
             $this->titleGenres->replaceForTitle($id, ['genreIds' => $genreIds]);
         }
         return $this->getById($id);
+    }
+
+    /**
+     * M4: makes sure a TMDB title exists in our own `titles` table and returns ['title' => ..., 'created' => bool].
+     * Any logged-in user may do this (to put a TMDB result on their watchlist). The data comes from TMDB itself,
+     * so a user cannot invent titles this way. TMDB genres are linked when a local genre has the same name.
+     */
+    public function importFromTmdb(string $mediaType, int $tmdbId): array
+    {
+        $existing = $this->titles->findByTmdbId($tmdbId, $mediaType);
+        if ($existing !== null) {
+            return ['title' => $this->getById((int) $existing['id']), 'created' => false];
+        }
+
+        $details = (new TmdbService())->details($mediaType, $tmdbId);
+        $errors = [];
+        $releaseDate = $details['releaseDate'] === null ? null : Validator::date($details['releaseDate'], 'releaseDate', $errors);
+        $id = $this->titles->create([
+            'tmdb_id'      => $tmdbId,
+            'media_type'   => $mediaType,
+            'title'        => mb_substr($details['title'] !== '' ? $details['title'] : 'Untitled', 0, 200),
+            'release_date' => $releaseDate,                 // null when TMDB has no (valid) date
+            'poster_path'  => $details['posterPath'],
+        ]);
+
+        $genreIds = [];
+        foreach ($details['genres'] as $name) {
+            $genre = $this->genres->findByName($name);
+            if ($genre !== null) {
+                $genreIds[] = (int) $genre['id'];
+            }
+        }
+        if ($genreIds !== []) {
+            $this->titleGenres->replaceForTitle($id, ['genreIds' => $genreIds]);
+        }
+        return ['title' => $this->getById($id), 'created' => true];
     }
 
     /** Deleting a title also deletes its watchlist entries, reviews and genre links (ON DELETE CASCADE). */

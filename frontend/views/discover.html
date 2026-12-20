@@ -28,19 +28,15 @@
 
 <div class="results-bar">
   <p id="discover-count" aria-live="polite"></p>
-  <div class="demo-states" role="group" aria-label="Preview other states">
-    <span class="muted">Preview states:</span>
-    <button type="button" class="btn btn-ghost btn-sm" data-preview="loading">Loading</button>
-    <button type="button" class="btn btn-ghost btn-sm" data-preview="error">Error</button>
-  </div>
 </div>
 
 <div id="discover-results"></div>
 
-<!-- Milestone 3: live search in TMDB. The browser only talks to the CineTrack backend, never to TMDB itself. -->
+<!-- Live search in TMDB (M3). The browser only talks to the CineTrack backend, never to TMDB itself.
+     Since M4 a result can be added to the watchlist (the backend copies it into CineTrack first). -->
 <section class="tmdb-panel" aria-labelledby="tmdb-heading">
   <h2 class="section-title" id="tmdb-heading">Search TMDB</h2>
-  <p class="muted">Live results from The Movie Database, fetched through the CineTrack backend (it must be running).</p>
+  <p class="muted">Not in CineTrack yet? Search The Movie Database and add any result to your watchlist.</p>
   <button type="button" class="btn btn-secondary" id="tmdb-search">Search TMDB for the text above</button>
   <div id="tmdb-results" aria-live="polite"></div>
   <p class="muted tmdb-attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>

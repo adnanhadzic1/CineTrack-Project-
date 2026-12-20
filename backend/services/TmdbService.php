@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/ApiException.php';
 require_once __DIR__ . '/Validator.php';
+require_once __DIR__ . '/Logger.php';
 require_once __DIR__ . '/../config/Config.php';
 
 /**
@@ -10,6 +11,7 @@ require_once __DIR__ . '/../config/Config.php';
  * in an HTTP header, so it never appears in a URL, a log line, a response or the frontend.
  * Every failure (not configured, no connection, timeout, bad answer) becomes an ApiException with a
  * clear status code and a message that is safe to show to a user.
+ * M4: every call is written to logs/info.log and every failure to logs/error.log (never the token, never the search text).
  */
 class TmdbService
 {
@@ -88,6 +90,7 @@ class TmdbService
             'title'       => (string) ($item['title'] ?? $item['name'] ?? ''),
             'releaseDate' => $date === '' ? null : $date,
             'posterUrl'   => $poster ? self::IMAGE_BASE . $poster : null,
+            'posterPath'  => $poster ?: null,       // the short TMDB path, stored in titles.poster_path on import (M4)
             'overview'    => (string) ($item['overview'] ?? ''),
             'rating'      => isset($item['vote_average']) ? round((float) $item['vote_average'], 1) : null,
         ];
@@ -97,6 +100,7 @@ class TmdbService
     private function get(string $path, array $params = []): array
     {
         if ($this->token === '' || $this->token === 'CHANGE_ME') {
+            Logger::error("External API failure: TMDB GET $path - no access token configured");
             throw new ApiException('The external movie database is not configured on the server.', 503);
         }
 
@@ -113,11 +117,13 @@ class TmdbService
         $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
         curl_close($curl);
 
+        Logger::info("External API call: TMDB GET $path -> " . ($curlError === 0 ? "HTTP $status" : "curl error $curlError"));
         if ($curlError === CURLE_OPERATION_TIMEDOUT) {
+            Logger::error("External API failure: TMDB GET $path - timeout after {$this->timeoutSeconds}s");
             throw new ApiException('The movie database did not answer in time. Please try again.', 504);
         }
         if ($curlError !== 0 || $body === false) {
-            error_log("TMDB request failed (curl error $curlError) for $path");
+            Logger::error("External API failure: TMDB GET $path - curl error $curlError (no connection)");
             throw new ApiException('The movie database could not be reached. Please try again later.', 503);
         }
         return $this->readAnswer($status, (string) $body, $path);
@@ -130,19 +136,20 @@ class TmdbService
             throw ApiException::notFound('Title in the movie database');
         }
         if ($status === 401 || $status === 403) {
-            error_log("TMDB rejected the access token (HTTP $status) for $path");
+            Logger::error("External API failure: TMDB GET $path - the access token was rejected (HTTP $status)");
             throw new ApiException('The movie database rejected the server\'s credentials.', 503);
         }
         if ($status === 429) {
+            Logger::error("External API failure: TMDB GET $path - rate limit reached (HTTP 429)");
             throw new ApiException('The movie database is busy. Please try again in a moment.', 503);
         }
         if ($status !== 200) {
-            error_log("TMDB answered with HTTP $status for $path");
+            Logger::error("External API failure: TMDB GET $path - HTTP $status");
             throw new ApiException('The movie database is temporarily unavailable.', 502);
         }
         $data = json_decode($body, true);
         if (!is_array($data)) {
-            error_log("TMDB sent an answer that is not valid JSON for $path");
+            Logger::error("External API failure: TMDB GET $path - the answer is not valid JSON");
             throw new ApiException('The movie database sent an unexpected answer.', 502);
         }
         return $data;

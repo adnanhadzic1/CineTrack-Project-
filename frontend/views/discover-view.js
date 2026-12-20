@@ -1,21 +1,23 @@
 /**
- * Discover: search + filters + poster grid over the MOCK dataset.
- * The "Search TMDB" panel at the bottom (M3) calls our backend, which calls TMDB (the browser never calls TMDB directly).
+ * Discover (M4): search + filters + poster grid over the titles stored in CineTrack (loaded with GET /titles).
+ * The "Search TMDB" panel calls our backend, which calls TMDB (the browser never calls TMDB directly).
+ * A TMDB result can be put on the watchlist: POST /external/titles/import copies it into CineTrack first.
  */
 import { esc, mountPage, typeLabel } from '../js/utils/dom.js';
-import { emptyState, errorState, loadingGrid } from '../js/components/feedback.js';
-import { posterHtml, titleCardHtml, typeChip, ratingPill } from '../js/components/movie-card.js';
+import { icon } from '../js/components/icons.js';
+import { emptyState, loadingGrid } from '../js/components/feedback.js';
+import { posterHtml, titleCardHtml, typeChip, ratingPill, statusBadge } from '../js/components/movie-card.js';
 import { openTitleDetails } from '../js/components/title-modal.js';
-import { demoToast, showToast } from '../js/components/toast.js';
+import { successToast, showError } from '../js/components/toast.js';
 import { renderTemplate, bindHtml } from '../js/services/template-service.js';
-import { searchExternalTitles } from '../js/services/api-service.js';
-import { state, getTitle, getWatchItemByTitle, addToWatchlist } from '../js/state.js';
+import {
+  state, getTitle, getWatchItemByTitle, addToWatchlist, searchTmdb, importTmdbTitle,
+} from '../js/state.js';
 
 const SORTS = {
-  popular: { label: 'Most popular', compare: (a, b) => b.popularity - a.popularity },
-  rating:  { label: 'Highest rated', compare: (a, b) => b.rating - a.rating },
-  newest:  { label: 'Newest first', compare: (a, b) => b.releaseDate.localeCompare(a.releaseDate) },
-  title:   { label: 'Title A-Z', compare: (a, b) => a.title.localeCompare(b.title) },
+  newest: { label: 'Newest first', compare: (a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? '') },
+  oldest: { label: 'Oldest first', compare: (a, b) => (a.releaseDate ?? '9999').localeCompare(b.releaseDate ?? '9999') },
+  title:  { label: 'Title A-Z', compare: (a, b) => a.title.localeCompare(b.title) },
 };
 const TYPES = [
   { value: 'all', label: 'All' },
@@ -25,7 +27,7 @@ const TYPES = [
 
 export function renderDiscoverView(container, route) {
   const page = mountPage(container);
-  const view = { q: route.query.get('q') ?? '', type: 'all', genre: 'all', sort: 'popular', mode: 'ready' }; // mode: ready | loading | error
+  const view = { q: route.query.get('q') ?? '', type: 'all', genre: 'all', sort: 'newest' };
 
   const usedGenres = state.genres.filter((g) => state.titles.some((t) => t.genreIds.includes(g.id)));
 
@@ -56,21 +58,6 @@ export function renderDiscoverView(container, route) {
 
   function paintResults() {
     syncControls();
-    if (view.mode === 'loading') {
-      count.textContent = 'Loading titles…';
-      results.innerHTML = loadingGrid(8);
-      return;
-    }
-    if (view.mode === 'error') {
-      count.textContent = '';
-      results.innerHTML = errorState({
-        title: 'We could not load titles',
-        text: 'Something went wrong while loading titles. Please try again.',
-        retryLabel: 'Try again',
-      });
-      return;
-    }
-
     const list = matches();
     count.textContent = `${list.length} title${list.length === 1 ? '' : 's'} found${view.q.trim() ? ` for “${view.q.trim()}”` : ''}`;
     results.innerHTML = list.length
@@ -78,14 +65,81 @@ export function renderDiscoverView(container, route) {
       : emptyState({
           iconName: 'search',
           title: 'No titles match your search',
-          text: 'Try a different spelling, or clear the filters.',
+          text: 'Try a different spelling, clear the filters, or search TMDB below.',
           actionHtml: '<button type="button" class="btn btn-secondary" data-clear-filters>Clear search and filters</button>',
         });
   }
 
-  const setMode = (mode) => { view.mode = mode; paintResults(); };
+  // ---- Search TMDB through the backend (M3), with "Add to watchlist" (M4) ----
+  const tmdbResults = page.querySelector('#tmdb-results');
+  let tmdbItems = [];
 
-  page.addEventListener('click', (event) => {
+  /** Is this TMDB result already in CineTrack, and on my watchlist? */
+  const localTitleOf = (item) => state.titles.find((t) => t.tmdbId === item.tmdbId && t.mediaType === item.mediaType);
+
+  const tmdbCard = (item, index) => {
+    const local = localTitleOf(item);
+    const watchItem = local ? getWatchItemByTitle(local.id) : null;
+    const action = watchItem
+      ? `<div class="card-status">${statusBadge(watchItem.status)}</div>`
+      : `<button type="button" class="btn btn-secondary btn-sm btn-block" data-tmdb-add="${index}">${icon('plus', 16)} Add to watchlist</button>`;
+    return `
+    <article class="title-card">
+      <div class="title-card-poster">
+        ${posterHtml({ title: item.title, posterUrl: item.posterUrl, hue: item.tmdbId % 360 })}
+        <span class="title-card-tags">${typeChip(item.mediaType)}${ratingPill(item.rating ?? 0)}</span>
+      </div>
+      <div class="title-card-body">
+        <h3 class="title-card-name">${esc(item.title)}</h3>
+        <p class="title-card-meta">${item.releaseDate ? esc(item.releaseDate.slice(0, 4)) : 'Unknown year'} · ${typeLabel(item.mediaType)}</p>
+        ${action}
+      </div>
+    </article>`;
+  };
+
+  const paintTmdb = () => {
+    tmdbResults.innerHTML = tmdbItems.length
+      ? `<div class="title-grid">${tmdbItems.map(tmdbCard).join('')}</div>`
+      : emptyState({ iconName: 'search', title: 'Nothing found in TMDB', text: 'No movies or TV shows matched your search.' });
+  };
+
+  async function runTmdbSearch() {
+    const query = view.q.trim();
+    if (!query) {
+      tmdbResults.innerHTML = emptyState({ iconName: 'search', title: 'Type a title first', text: 'Enter a movie or TV show name in the search box above.' });
+      return;
+    }
+    tmdbResults.innerHTML = loadingGrid(4);
+    try {
+      const data = await searchTmdb(query);
+      if (!page.isConnected) return;
+      tmdbItems = data.results;
+      paintTmdb();
+    } catch (error) {
+      if (!page.isConnected) return;
+      tmdbResults.innerHTML = `<div role="alert">${emptyState({ iconName: 'alert', title: 'TMDB search failed', text: error.message })}</div>`;
+      showError(error);
+    }
+  }
+
+  async function addTmdbResult(button) {
+    const item = tmdbItems[Number(button.dataset.tmdbAdd)];
+    button.disabled = true;
+    button.textContent = 'Adding…';
+    try {
+      const title = await importTmdbTitle(item.mediaType, item.tmdbId);
+      if (!getWatchItemByTitle(title.id)) await addToWatchlist(title.id);
+      successToast(`Added "${title.title}" to your watchlist`);
+    } catch (error) {
+      showError(error);
+    }
+    if (!page.isConnected) return;
+    paintTmdb();
+    paintResults();   // an imported title now also appears in the CineTrack grid above
+  }
+
+  // ---- events ----
+  page.addEventListener('click', async (event) => {
     const type = event.target.closest('[data-type]');
     if (type) { view.type = type.dataset.type; paintResults(); return; }
 
@@ -99,18 +153,10 @@ export function renderDiscoverView(container, route) {
       return;
     }
 
-    const preview = event.target.closest('[data-preview]');
-    if (preview) {
-      if (preview.dataset.preview === 'loading') {
-        setMode('loading');
-        setTimeout(() => { if (page.isConnected && view.mode === 'loading') setMode('ready'); }, 1400);
-      } else {
-        setMode('error');
-      }
-      return;
-    }
+    if (event.target.closest('#tmdb-search')) { runTmdbSearch(); return; }
 
-    if (event.target.closest('[data-retry]')) { setMode('ready'); showToast('Titles reloaded.', 'info'); return; }
+    const tmdbAdd = event.target.closest('[data-tmdb-add]');
+    if (tmdbAdd) { addTmdbResult(tmdbAdd); return; }
 
     const open = event.target.closest('[data-open-title]');
     if (open) { openTitleDetails(open.dataset.openTitle, paintResults); return; }
@@ -118,50 +164,22 @@ export function renderDiscoverView(container, route) {
     const add = event.target.closest('[data-add-title]');
     if (add) {
       const id = add.dataset.addTitle;
-      addToWatchlist(id);
-      demoToast(`Added "${getTitle(id).title}" to your watchlist`);
+      add.disabled = true;
+      try {
+        await addToWatchlist(id);
+        successToast(`Added "${getTitle(id).title}" to your watchlist`);
+      } catch (error) {
+        showError(error);
+      }
+      if (!page.isConnected) return;
       paintResults();
       page.querySelector(`[data-open-title="${id}"]`)?.focus();
     }
   });
 
   page.querySelector('#discover-search').addEventListener('submit', (event) => event.preventDefault());
-  page.querySelector('#discover-q').addEventListener('input', (event) => { view.q = event.target.value; if (view.mode === 'ready') paintResults(); });
+  page.querySelector('#discover-q').addEventListener('input', (event) => { view.q = event.target.value; paintResults(); });
   page.querySelector('#discover-sort').addEventListener('change', (event) => { view.sort = event.target.value; paintResults(); });
 
   paintResults();
-
-  // ---- Search TMDB through the backend (Milestone 3) ----
-  const tmdbResults = page.querySelector('#tmdb-results');
-  const tmdbCard = (item) => `
-    <article class="title-card">
-      <div class="title-card-poster">
-        ${posterHtml({ title: item.title, posterUrl: item.posterUrl, hue: item.tmdbId % 360 })}
-        <span class="title-card-tags">${typeChip(item.mediaType)}${ratingPill(item.rating ?? 0)}</span>
-      </div>
-      <div class="title-card-body">
-        <h3 class="title-card-name">${esc(item.title)}</h3>
-        <p class="title-card-meta">${item.releaseDate ? esc(item.releaseDate.slice(0, 4)) : 'Unknown year'} · ${typeLabel(item.mediaType)}</p>
-      </div>
-    </article>`;
-
-  async function searchTmdb() {
-    const query = view.q.trim();
-    if (!query) {
-      tmdbResults.innerHTML = emptyState({ iconName: 'search', title: 'Type a title first', text: 'Enter a movie or TV show name in the search box above.' });
-      return;
-    }
-    tmdbResults.innerHTML = loadingGrid(4);
-    try {
-      const data = await searchExternalTitles(query);
-      if (!page.isConnected) return;
-      tmdbResults.innerHTML = data.results.length
-        ? `<div class="title-grid">${data.results.map(tmdbCard).join('')}</div>`
-        : emptyState({ iconName: 'search', title: 'Nothing found in TMDB', text: `No movies or TV shows matched “${query}”.` });
-    } catch (error) {
-      if (!page.isConnected) return;
-      tmdbResults.innerHTML = `<div role="alert">${emptyState({ iconName: 'alert', title: 'TMDB search failed', text: error.message })}</div>`;
-    }
-  }
-  page.querySelector('#tmdb-search').addEventListener('click', searchTmdb);
 }

@@ -2,6 +2,9 @@
 /**
  * Automatic check of the REST API, the services and the external API service. Plain PHP, no test framework.
  *
+ * M4: every request is sent with an ADMIN token (see helpers.php), because most routes now need a login and the
+ * write routes need the admin role. The rules for normal users, 401/403 and the logs are checked in auth_test.php.
+ *
  * Needs: the database from database/cinetrack.sql, backend/config/config.php, and FlightPHP in backend/vendor
  * (run "composer install" in backend/). Run from the project root:
  *     php backend/tests/api_test.php
@@ -13,53 +16,15 @@
 require_once __DIR__ . '/../config/Database.php';
 require_once __DIR__ . '/../services/TmdbService.php';
 
-const API = 'http://127.0.0.1:18001';
-$passed = 0;
-$failed = 0;
-
-function check(string $name, bool $condition): void
-{
-    global $passed, $failed;
-    if ($condition) { $passed++; echo "  ok    $name\n"; } else { $failed++; echo "  FAIL  $name\n"; }
-}
-
-/** Sends one request to the API. Returns [status code, decoded JSON body, raw body, response headers]. */
-function call(string $method, string $path, mixed $body = null, array $headers = []): array
-{
-    $curl = curl_init(API . $path);
-    $headers[] = 'Accept: application/json';
-    if ($body !== null) { $headers[] = 'Content-Type: application/json'; }
-    curl_setopt_array($curl, [
-        CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true,
-        CURLOPT_HTTPHEADER => $headers, CURLOPT_TIMEOUT => 15,
-        CURLOPT_POSTFIELDS => $body === null ? null : (is_string($body) ? $body : json_encode($body)),
-    ]);
-    $response = curl_exec($curl);
-    $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-    $headerSize = curl_getinfo($curl, CURLINFO_HEADER_SIZE);
-    curl_close($curl);
-    $raw = substr((string) $response, $headerSize);
-    return [$status, json_decode($raw, true), $raw, substr((string) $response, 0, $headerSize)];
-}
-
-function startServer(string $address, string $arguments, array $env, string &$log)
-{
-    $log = tempnam(sys_get_temp_dir(), 'cinetrack_srv');
-    $process = proc_open("exec php -S $address $arguments", [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, null, $env + getenv());
-    for ($i = 0; $i < 50; $i++) {
-        $socket = @fsockopen(...explode(':', $address, 2));
-        if ($socket) { fclose($socket); return $process; }
-        usleep(100000);
-    }
-    throw new RuntimeException("Could not start the test server on $address");
-}
+require_once __DIR__ . '/helpers.php';   // check(), call(), startServer(), the test login (M4)
 
 // ---------- Start the fake TMDB server and the API ----------
 $real = Config::get();
 $testConfig = tempnam(sys_get_temp_dir(), 'cinetrack_cfg');
 file_put_contents($testConfig, '<?php return ' . var_export([
     'db'   => $real['db'],
-    'app'  => ['allowed_origin' => 'http://localhost:8000'],
+    'app'  => ['allowed_origin' => 'http://localhost:8000', 'timezone' => 'UTC'],
+    'jwt'  => ['secret' => TEST_JWT_SECRET, 'ttl_seconds' => 600],
     'tmdb' => ['api_read_token' => 'test-token', 'base_url' => 'http://127.0.0.1:18099', 'timeout_seconds' => 1],
 ], true) . ';');
 $fakeLog = $apiLog = '';
@@ -70,6 +35,9 @@ $api = startServer('127.0.0.1:18001', '-t ' . escapeshellarg(__DIR__ . '/../publ
 $db = Database::connect();
 $count = fn (string $table) => (int) $db->query("SELECT COUNT(*) FROM $table")->fetchColumn();
 $before = array_map($count, ['users', 'titles', 'genres', 'title_genres', 'watchlist_items', 'reviews']);
+loginForTests('alex.admin@example.com');   // from now on call() sends the admin's token
+$errorLogStart = logSize('error.log');
+$infoLogStart = logSize('info.log');
 
 try {
     echo "General\n";
@@ -350,8 +318,6 @@ function failsWith(callable $action, int $status, string $messagePart = ''): boo
 }
 check('a placeholder token (CHANGE_ME) gives 503 "not configured"', failsWith(fn () => (new TmdbService(['api_read_token' => 'CHANGE_ME', 'base_url' => $base]))->search('x'), 503, 'not configured'));
 check('an empty token gives 503', failsWith(fn () => (new TmdbService(['api_read_token' => '', 'base_url' => $base]))->search('x'), 503, 'not configured'));
-$logFile = tempnam(sys_get_temp_dir(), 'cinetrack_log');
-ini_set('error_log', $logFile);
 check('a wrong token (TMDB answers 401) gives 503 without leaking the token', failsWith(fn () => (new TmdbService(['api_read_token' => 'wrong-secret-token', 'base_url' => $base]))->search('x'), 503, 'rejected'));
 check('nothing listens on the port: 503 "could not be reached"', failsWith(fn () => (new TmdbService(['api_read_token' => 'test-token', 'base_url' => 'http://127.0.0.1:1']))->search('x'), 503, 'could not be reached'));
 check('a slow answer: 504 after the 1 second timeout', failsWith(fn () => (new TmdbService($good))->search('slow'), 504));
@@ -365,12 +331,15 @@ check('too short a query is a 400', failsWith(fn () => (new TmdbService($good))-
 check('a query longer than 100 characters is a 400', failsWith(fn () => (new TmdbService($good))->search(str_repeat('a', 101)), 400));
 $result = (new TmdbService($good))->search('anything');
 check('search returns paging information', $result['page'] === 1 && $result['totalPages'] === 1 && $result['totalResults'] === 3);
-check('the error log does not contain the token', !str_contains((string) file_get_contents($logFile), 'wrong-secret-token') && !str_contains((string) file_get_contents($logFile), 'test-token'));
+$newLogLines = logSince('error.log', $errorLogStart) . logSince('info.log', $infoLogStart);
+check('the logs (logs/error.log, logs/info.log) never contain the TMDB token', !str_contains($newLogLines, 'wrong-secret-token') && !str_contains($newLogLines, 'test-token'));
+check('TMDB failures were written to logs/error.log', str_contains(logSince('error.log', $errorLogStart), 'External API failure: TMDB'));
+check('TMDB calls were written to logs/info.log', str_contains(logSince('info.log', $infoLogStart), 'External API call: TMDB GET /search/multi'));
 
 // ---------- Stop the servers ----------
 proc_terminate($api);
 proc_terminate($fake);
-foreach ([$testConfig, $fakeLog, $apiLog, $logFile] as $file) { @unlink($file); }
+foreach ([$testConfig, $fakeLog, $apiLog] as $file) { @unlink($file); }
 
 echo "\n$passed passed, $failed failed\n";
 exit($failed === 0 ? 0 : 1);

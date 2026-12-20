@@ -4,8 +4,8 @@ import { icon } from './icons.js';
 import { releaseYear, statusLabel } from '../state.js';
 
 /**
- * Poster placeholder. Mock titles have no poster image, so a coloured panel with the title is drawn.
- * If a title ever has posterUrl and the image fails to load, app.js removes the <img> and this panel stays.
+ * Poster: the TMDB image when the title has one (posterUrl), drawn on top of a coloured panel with the title.
+ * Titles added by hand have no image. If an image fails to load, app.js removes the <img> and the panel stays.
  */
 export function posterHtml(title, extraClass = '') {
   const image = title.posterUrl
@@ -20,7 +20,7 @@ export const typeChip = (mediaType) =>
   `<span class="type-chip">${icon(mediaType === 'tv' ? 'tv' : 'film', 14)} ${typeLabel(mediaType)}</span>`;
 
 export const ratingPill = (rating) =>
-  rating > 0 ? `<span class="rating-pill" title="Rating">${icon('star', 13)} ${rating.toFixed(1)}</span>` : '';
+  Number(rating) > 0 ? `<span class="rating-pill" title="Rating">${icon('star', 13)} ${Number(rating).toFixed(1)}</span>` : '';
 
 /** 1-5 stars for a user's personal review. */
 export function starsHtml(rating) {

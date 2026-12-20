@@ -2,7 +2,7 @@
 import { esc, typeLabel } from '../utils/dom.js';
 import { setFieldError } from '../utils/forms.js';
 import { openModal } from './modal.js';
-import { demoToast, showToast } from './toast.js';
+import { successToast, showToast, showError } from './toast.js';
 import { state, getTitle, getReviewByTitle, saveReview, releaseYear } from '../state.js';
 
 const MIN_TEXT = 10;
@@ -11,7 +11,7 @@ const MAX_TEXT = 1000;
 /**
  * Open the review form.
  *  - reviewId given            -> edit that review
- *  - titleId given, review ex. -> edit the existing review (one review per title, like the planned DB rule)
+ *  - titleId given, review ex. -> edit the existing review (one review per user and title, a database rule)
  *  - otherwise                 -> create a new review (title chosen from titles you have not reviewed yet)
  */
 export function openReviewForm({ titleId = null, reviewId = null, onSaved = () => {} } = {}) {
@@ -77,7 +77,9 @@ export function openReviewForm({ titleId = null, reviewId = null, onSaved = () =
       text.addEventListener('input', updateCount);
       dialog.querySelector('[data-modal-cancel]').addEventListener('click', () => close());
 
-      form.addEventListener('submit', (event) => {
+      const submit = form.querySelector('button[type="submit"]');
+
+      form.addEventListener('submit', async (event) => {
         event.preventDefault();
         const rating = Number(form.querySelector('input[name="rating"]:checked')?.value ?? 0);
         const body = text.value.trim();
@@ -94,11 +96,16 @@ export function openReviewForm({ titleId = null, reviewId = null, onSaved = () =
         if (!valid) { form.querySelector('[aria-invalid="true"], input[name="rating"]')?.focus(); return; }
 
         const targetTitleId = lockedTitle ? lockedTitle.id : Number(titleSelect.value);
-        const saved = saveReview({ id: existing?.id, titleId: targetTitleId, rating, text: body });
-        if (!saved) { showToast('You already reviewed this title. Edit your existing review instead.', 'error'); return; }
-        demoToast(existing ? 'Review updated' : 'Review added');
-        close();
-        onSaved(saved);
+        submit.disabled = true;
+        try {
+          const saved = await saveReview({ id: existing?.id, titleId: targetTitleId, rating, text: body });
+          successToast(existing ? 'Review updated' : 'Review added');
+          close();
+          onSaved(saved);
+        } catch (error) {
+          showError(error);   // for example 409 "already reviewed" or 400 with the server's reason
+          submit.disabled = false;
+        }
       });
     },
   });
