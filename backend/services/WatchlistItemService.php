@@ -8,7 +8,8 @@ require_once __DIR__ . '/../dao/TitleDao.php';
 
 /**
  * Business rules for watchlist items (one user tracking one title).
- * In M3 the user id comes from the request; in M4 it will come from the login token.
+ * Which user's items a request may use is decided in the route (routes/watchlist-items.php, M4):
+ * a normal user only their own (the id comes from the login token), an admin any user's.
  */
 class WatchlistItemService
 {

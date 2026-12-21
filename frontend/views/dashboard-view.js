@@ -1,24 +1,28 @@
-/** Dashboard: every number and list is calculated from the shared mock state, so nothing can contradict. */
+/**
+ * Personal dashboard (M4): every number and list is calculated from the logged-in user's own data,
+ * loaded from the API (GET /watchlist-items, /reviews, /titles), so nothing can contradict.
+ */
 import { esc, mountPage, formatDate, typeLabel } from '../js/utils/dom.js';
 import { icon } from '../js/components/icons.js';
 import { emptyState } from '../js/components/feedback.js';
 import { posterHtml, statusBadge, titleCardHtml } from '../js/components/movie-card.js';
 import { openTitleDetails } from '../js/components/title-modal.js';
-import { demoToast } from '../js/components/toast.js';
+import { successToast, showError } from '../js/components/toast.js';
 import { renderTemplate, bindText, bindHtml } from '../js/services/template-service.js';
 import { state, getTitle, getWatchItemByTitle, watchlistStats, setWatchStatus, addToWatchlist, releaseYear, progressSummary } from '../js/state.js';
 
 const byNewest = (a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id;
+const byRelease = (a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? '');
 
 export function renderDashboardView(container) {
   const page = mountPage(container);
 
   function paint() {
     const stats = watchlistStats();
-    const firstName = state.profile.name.split(' ')[0];
+    const firstName = state.user.name.split(' ')[0];
     const watching = state.watchlist.filter((w) => w.status === 'watching').sort(byNewest);
     const recent = [...state.watchlist].sort(byNewest).slice(0, 5);
-    const trending = state.titles.filter((t) => !getWatchItemByTitle(t.id)).sort((a, b) => b.popularity - a.popularity).slice(0, 8);
+    const newest = state.titles.filter((t) => !getWatchItemByTitle(t.id)).sort(byRelease).slice(0, 8);
 
     renderTemplate(page, 'dashboard'); // static layout lives in views/dashboard.html
     bindText(page, {
@@ -42,8 +46,8 @@ export function renderDashboardView(container) {
         title: 'No activity yet',
         text: 'Add a title from Discover and your latest changes will be listed here.',
       }),
-      trending: trending.length
-        ? `<ul class="rail">${trending.map((t) => `<li class="rail-item">${titleCardHtml(t, null)}</li>`).join('')}</ul>`
+      newest: newest.length
+        ? `<ul class="rail">${newest.map((t) => `<li class="rail-item">${titleCardHtml(t, null)}</li>`).join('')}</ul>`
         : emptyState({ title: 'You have added everything', text: 'Every available title is already on your watchlist.' }),
     });
   }
@@ -78,24 +82,25 @@ export function renderDashboardView(container) {
       </li>`;
   }
 
-  page.addEventListener('click', (event) => {
+  page.addEventListener('click', async (event) => {
     const open = event.target.closest('[data-open-title]');
     if (open) { openTitleDetails(open.dataset.openTitle, paint); return; }
 
-    const complete = event.target.closest('[data-complete-item]');
-    if (complete) {
-      const item = setWatchStatus(complete.dataset.completeItem, 'completed');
-      demoToast(`Marked "${getTitle(item.titleId).title}" as completed`);
-      paint();
-      return;
+    const button = event.target.closest('[data-complete-item], [data-add-title]');
+    if (!button) return;
+    button.disabled = true;   // no double clicks while the request is on its way
+    try {
+      if (button.dataset.completeItem) {
+        const item = await setWatchStatus(button.dataset.completeItem, 'completed');
+        successToast(`Marked "${getTitle(item.titleId).title}" as completed`);
+      } else {
+        await addToWatchlist(button.dataset.addTitle);
+        successToast(`Added "${getTitle(button.dataset.addTitle).title}" to your watchlist`);
+      }
+    } catch (error) {
+      showError(error);
     }
-
-    const add = event.target.closest('[data-add-title]');
-    if (add) {
-      addToWatchlist(add.dataset.addTitle);
-      demoToast(`Added "${getTitle(add.dataset.addTitle).title}" to your watchlist`);
-      paint();
-    }
+    if (page.isConnected) paint();
   });
 
   paint();

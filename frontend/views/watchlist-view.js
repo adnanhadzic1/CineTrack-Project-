@@ -1,4 +1,4 @@
-/** Watchlist: filter by status and type, change status, write a review, remove. Demo state only. */
+/** Watchlist (M4): the logged-in user's own items from GET /watchlist-items; status changes and removal call the API. */
 import { esc, mountPage, formatDate, typeLabel } from '../js/utils/dom.js';
 import { icon } from '../js/components/icons.js';
 import { emptyState } from '../js/components/feedback.js';
@@ -6,7 +6,7 @@ import { posterHtml, typeChip } from '../js/components/movie-card.js';
 import { confirmDialog } from '../js/components/modal.js';
 import { openTitleDetails } from '../js/components/title-modal.js';
 import { openReviewForm } from '../js/components/review-form.js';
-import { demoToast } from '../js/components/toast.js';
+import { successToast, showError } from '../js/components/toast.js';
 import { renderTemplate } from '../js/services/template-service.js';
 import {
   STATUSES, state, getTitle, genreNamesOf, releaseYear, statusLabel, watchlistStats, setWatchStatus, removeFromWatchlist,
@@ -110,21 +110,32 @@ export function renderWatchlistView(container, route) {
         confirmLabel: 'Remove',
       });
       if (ok) {
-        removeFromWatchlist(item.id);
-        demoToast(`Removed "${title.title}" from your watchlist`);
-        paint();
+        try {
+          await removeFromWatchlist(item.id);
+          successToast(`Removed "${title.title}" from your watchlist`);
+        } catch (error) {
+          showError(error);
+        }
+        if (page.isConnected) paint();
       }
     }
   });
 
-  page.addEventListener('change', (event) => {
+  page.addEventListener('change', async (event) => {
     if (event.target.id === 'wl-type') { view.type = event.target.value; paint(); return; }
     const select = event.target.closest('[data-status-select]');
     if (select) {
-      const item = setWatchStatus(select.dataset.statusSelect, select.value);
-      demoToast(`"${getTitle(item.titleId).title}" is now ${statusLabel(item.status).toLowerCase()}`);
-      paint();
-      page.querySelector(`#st-${item.id}`)?.focus();
+      const itemId = Number(select.dataset.statusSelect);
+      select.disabled = true;
+      try {
+        const item = await setWatchStatus(itemId, select.value);
+        successToast(`"${getTitle(item.titleId).title}" is now ${statusLabel(item.status).toLowerCase()}`);
+      } catch (error) {
+        showError(error);
+      }
+      if (!page.isConnected) return;
+      paint();   // on an error this also puts the select back to the saved status
+      page.querySelector(`#st-${itemId}`)?.focus();
     }
   });
 

@@ -23,9 +23,14 @@ return [
     // The browser origin that may call the API (the address where the frontend is served). Used for CORS.
     'app' => [
         'allowed_origin' => 'http://localhost:8000',
+        // Time zone of the times written into backend/logs/*.log (M4).
+        'timezone'       => 'Europe/Sarajevo',
     ],
 
-    // Used from M4 to sign and verify JWTs. Use a long random string.
+    // M4: signs and verifies the login tokens (JWT). The secret must be at least 32 random characters and must stay
+    // on the server. Create one with:   php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"
+    // Anyone who knows the secret can create valid tokens (also admin tokens), so never commit or share it.
+    // ttl_seconds: how long a token is valid after login (3600 = 1 hour). After that the user has to log in again.
     'jwt' => [
         'secret'      => 'CHANGE_ME_TO_A_LONG_RANDOM_STRING',
         'ttl_seconds' => 3600,

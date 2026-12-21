@@ -39,3 +39,45 @@ function textQuery(string $name): ?string
     $value = Flight::request()->query[$name] ?? null;
     return is_string($value) && $value !== '' ? $value : null;
 }
+
+// ---------- M4: who is logged in, and may they touch this data? ----------
+
+/** The logged-in user (set by AuthMiddleware). Only call it in routes that use $requireLogin or $requireAdmin. */
+function currentUser(): array
+{
+    $user = Flight::get('user');
+    if ($user === null) {
+        throw ApiException::unauthorized();
+    }
+    return $user;
+}
+
+function isAdmin(): bool
+{
+    return currentUser()['role'] === 'admin';
+}
+
+/**
+ * Which user's private data (watchlist, reviews) a request may use.
+ *   admin:        any user; returns the requested id, or null when none was asked for ("all users")
+ *   normal user:  only themselves; asking for another user's data is a 403
+ */
+function ownerIdFor(mixed $requestedUserId): ?int
+{
+    $user = currentUser();
+    if ($user['role'] === 'admin') {
+        return $requestedUserId === null ? null : Validator::id($requestedUserId, 'userId');
+    }
+    if ($requestedUserId !== null && (string) $requestedUserId !== (string) $user['id']) {
+        throw ApiException::forbidden('You can only access your own watchlist and reviews');
+    }
+    return $user['id'];
+}
+
+/** 403 unless the logged-in user owns the row (its userId) or is an admin. */
+function requireOwnerOrAdmin(int $ownerUserId): void
+{
+    if (!isAdmin() && currentUser()['id'] !== $ownerUserId) {
+        throw ApiException::forbidden('You can only change your own watchlist and reviews');
+    }
+}

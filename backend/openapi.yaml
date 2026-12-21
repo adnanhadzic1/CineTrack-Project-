@@ -3,13 +3,23 @@ info:
   title: CineTrack API
   version: 1.0.0
   description: |
-    REST API of CineTrack, a movie and TV tracker (IBU IT 2001 Web Programming, Milestone 3).
+    REST API of CineTrack, a movie and TV tracker (IBU IT 2001 Web Programming, Milestone 4).
 
     Every answer is JSON. Success: `{"success": true, "data": ..., "message": "..."}`.
     Error: `{"success": false, "message": "...", "errors": {"field": "what is wrong"}}`.
 
-    **Authentication is not part of Milestone 3.** No endpoint needs a login yet, so the status codes
-    401 and 403 are never returned; JWT login and role checks are added in Milestone 4.
+    **Authentication (Milestone 4).** Log in with `POST /auth/login` (or register with `POST /auth/register`)
+    and send the returned token in the header `Authorization: Bearer <token>`. In Swagger UI, click
+    **Authorize** and paste only the token. Tokens are JWTs (HS256) and expire after `jwt.ttl_seconds` (default 1 hour).
+
+    Who may call what:
+    - **Public** (no token): register, login, and READING titles, genres and title-genre links.
+    - **Logged-in user**: the own account (`/auth/me`), the own watchlist items and reviews (the user id is taken
+      from the token; another user's data gives 403), reading all reviews, and the TMDB endpoints.
+    - **Admin only**: all of `/users`, and creating, changing and deleting titles, genres and title-genre links.
+      Admins may also manage every user's watchlist items and reviews.
+
+    A missing, invalid or expired token gives **401**; a valid token without the needed role or ownership gives **403**.
 
     The `/external/...` endpoints fetch data from TMDB (The Movie Database) through the backend.
     They need a TMDB access token in `backend/config/config.php`; without one they answer 503.
@@ -18,7 +28,10 @@ servers:
   - url: http://localhost:8001
     description: Local development server (php -S localhost:8001 -t backend/public)
 tags:
+  - name: Auth
+    description: Registration, login and the logged-in user's own account (Milestone 4)
   - name: Users
+    description: Admin only
   - name: Titles
   - name: Genres
   - name: Title genres
@@ -27,9 +40,94 @@ tags:
   - name: Reviews
   - name: External API (TMDB)
 paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Create an account and log in
+      description: The new account always gets the role `user` (a `role` field in the body is ignored).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+            example: { name: Ana Test, email: ana@example.com, password: Secret123 }
+      responses:
+        '201':
+          description: Account created; the token can be used at once
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in and get a JWT
+      description: The e-mail is not case-sensitive. A wrong e-mail and a wrong password give the same 401 message.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+            example: { email: demo.user@example.com, password: CineTrack-demo-1 }
+      responses:
+        '200':
+          description: Logged in
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401':
+          description: Wrong e-mail or password
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example: { success: false, message: Wrong e-mail or password, errors: {} }
+        '403':
+          description: The account is deactivated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: The logged-in user
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: The account that belongs to the token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    put:
+      tags: [Auth]
+      summary: Change the own name, e-mail or password
+      description: Role and isActive cannot be changed here. A new password needs the current password.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MeUpdate' }
+            example: { currentPassword: CineTrack-demo-1, newPassword: NewSecret456 }
+      responses:
+        '200':
+          description: Account updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/ServerError' }
   /users:
     get:
       tags: [Users]
+      security: [{ bearerAuth: [] }]
       summary: List all users
       description: Password hashes are never returned.
       responses:
@@ -38,9 +136,12 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/UserListResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [Users]
+      security: [{ bearerAuth: [] }]
       summary: Create a user
       description: The password is stored only as a bcrypt hash. The e-mail is saved in lower case.
       requestBody:
@@ -57,12 +158,15 @@ paths:
               schema: { $ref: '#/components/schemas/UserResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /users/{id}:
     parameters:
       - $ref: '#/components/parameters/Id'
     get:
       tags: [Users]
+      security: [{ bearerAuth: [] }]
       summary: Get one user
       responses:
         '200':
@@ -72,9 +176,12 @@ paths:
               schema: { $ref: '#/components/schemas/UserResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
     put:
       tags: [Users]
+      security: [{ bearerAuth: [] }]
       summary: Update a user
       description: Only the fields that are sent are changed. At least one field is required.
       requestBody:
@@ -92,15 +199,20 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [Users]
+      security: [{ bearerAuth: [] }]
       summary: Delete a user
       description: Also deletes the user's watchlist items and reviews (database cascade).
       responses:
         '200': { $ref: '#/components/responses/Deleted' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /titles:
     get:
@@ -127,6 +239,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [Titles]
+      security: [{ bearerAuth: [] }]
       summary: Create a title
       description: |
         `genreIds` (optional) links existing genres to the new title. A rejected request creates nothing.
@@ -145,6 +258,8 @@ paths:
               schema: { $ref: '#/components/schemas/TitleResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /titles/{id}:
     parameters:
@@ -163,6 +278,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
     put:
       tags: [Titles]
+      security: [{ bearerAuth: [] }]
       summary: Update a title
       description: Only the fields that are sent are changed. If `genreIds` is sent, it replaces all genres of the title.
       requestBody:
@@ -180,19 +296,25 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [Titles]
+      security: [{ bearerAuth: [] }]
       summary: Delete a title
       description: Also deletes its genre links, watchlist items and reviews (database cascade).
       responses:
         '200': { $ref: '#/components/responses/Deleted' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /titles/{titleId}/genres:
     put:
       tags: [Title genres]
+      security: [{ bearerAuth: [] }]
       summary: Replace all genres of a title
       parameters:
         - name: titleId
@@ -219,6 +341,8 @@ paths:
               schema: { $ref: '#/components/schemas/TitleGenreListResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /genres:
     get:
@@ -233,6 +357,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [Genres]
+      security: [{ bearerAuth: [] }]
       summary: Create a genre
       requestBody:
         required: true
@@ -248,6 +373,8 @@ paths:
               schema: { $ref: '#/components/schemas/GenreResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /genres/{id}:
     parameters:
@@ -266,6 +393,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
     put:
       tags: [Genres]
+      security: [{ bearerAuth: [] }]
       summary: Rename a genre
       requestBody:
         required: true
@@ -282,15 +410,20 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [Genres]
+      security: [{ bearerAuth: [] }]
       summary: Delete a genre
       description: Removes its links to titles; the titles themselves stay.
       responses:
         '200': { $ref: '#/components/responses/Deleted' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /title-genres:
     get:
@@ -313,6 +446,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [Title genres]
+      security: [{ bearerAuth: [] }]
       summary: Add one genre to a title
       requestBody:
         required: true
@@ -328,10 +462,13 @@ paths:
               schema: { $ref: '#/components/schemas/TitleGenreResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /title-genres/{titleId}/{genreId}:
     delete:
       tags: [Title genres]
+      security: [{ bearerAuth: [] }]
       summary: Remove one genre from a title
       parameters:
         - name: titleId
@@ -346,11 +483,15 @@ paths:
         '200': { $ref: '#/components/responses/Deleted' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /watchlist-items:
     get:
       tags: [Watchlist items]
+      security: [{ bearerAuth: [] }]
       summary: List watchlist items
+      description: A normal user always gets only their own items (another userId gives 403). An admin gets all items, or those of `userId`.
       parameters:
         - name: userId
           in: query
@@ -366,17 +507,22 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/WatchlistItemListResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [Watchlist items]
+      security: [{ bearerAuth: [] }]
       summary: Add a title to a user's watchlist
-      description: Status defaults to planned (progress 0). Status completed without progress gets 100. A user can have a title only once.
+      description: |
+        Status defaults to planned (progress 0). Status completed without progress gets 100. A user can have a title only once.
+        `userId` may be left out: the item then belongs to the logged-in user. A normal user sending another user's id gets 403; an admin may add items for any user.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/WatchlistItemCreate' }
-            example: { userId: 1, titleId: 3, status: watching, progressPct: 40, progressNote: Season 1 Episode 4 }
+            example: { titleId: 3, status: watching, progressPct: 40, progressNote: Season 1 Episode 4 }
       responses:
         '201':
           description: Item created
@@ -385,12 +531,15 @@ paths:
               schema: { $ref: '#/components/schemas/WatchlistItemResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /watchlist-items/{id}:
     parameters:
       - $ref: '#/components/parameters/Id'
     get:
       tags: [Watchlist items]
+      security: [{ bearerAuth: [] }]
       summary: Get one watchlist item
       responses:
         '200':
@@ -400,9 +549,12 @@ paths:
               schema: { $ref: '#/components/schemas/WatchlistItemResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
     put:
       tags: [Watchlist items]
+      security: [{ bearerAuth: [] }]
       summary: Update status, progress or note
       description: Only the fields that are sent are changed. Setting status planned resets progress to 0. The user and title of an item cannot be changed.
       requestBody:
@@ -419,18 +571,24 @@ paths:
               schema: { $ref: '#/components/schemas/WatchlistItemResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [Watchlist items]
+      security: [{ bearerAuth: [] }]
       summary: Delete a watchlist item
       responses:
         '200': { $ref: '#/components/responses/Deleted' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /reviews:
     get:
       tags: [Reviews]
+      security: [{ bearerAuth: [] }]
       summary: List reviews
       description: Each review includes the author's name as `userName`.
       parameters:
@@ -447,17 +605,19 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReviewListResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [Reviews]
+      security: [{ bearerAuth: [] }]
       summary: Write a review
-      description: A user can review a title only once.
+      description: A user can review a title only once. Without `userId` the review belongs to the logged-in user; only admins may write for another user (else 403).
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ReviewCreate' }
-            example: { userId: 1, titleId: 3, rating: 4, body: Great pacing and a strong ending. }
+            example: { titleId: 3, rating: 4, body: Great pacing and a strong ending. }
       responses:
         '201':
           description: Review created
@@ -466,12 +626,15 @@ paths:
               schema: { $ref: '#/components/schemas/ReviewResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /reviews/{id}:
     parameters:
       - $ref: '#/components/parameters/Id'
     get:
       tags: [Reviews]
+      security: [{ bearerAuth: [] }]
       summary: Get one review
       responses:
         '200':
@@ -481,9 +644,11 @@ paths:
               schema: { $ref: '#/components/schemas/ReviewResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
     put:
       tags: [Reviews]
+      security: [{ bearerAuth: [] }]
       summary: Change rating or text of a review
       requestBody:
         required: true
@@ -499,18 +664,24 @@ paths:
               schema: { $ref: '#/components/schemas/ReviewResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [Reviews]
+      security: [{ bearerAuth: [] }]
       summary: Delete a review
       responses:
         '200': { $ref: '#/components/responses/Deleted' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
   /external/titles/search:
     get:
       tags: [External API (TMDB)]
+      security: [{ bearerAuth: [] }]
       summary: Search movies and TV shows in TMDB
       description: |
         Calls TMDB from the backend and returns a small, clean list. People and other result types are dropped.
@@ -538,10 +709,49 @@ paths:
         '502': { $ref: '#/components/responses/BadGateway' }
         '503': { $ref: '#/components/responses/Unavailable' }
         '504': { $ref: '#/components/responses/Timeout' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /external/titles/import:
+    post:
+      tags: [External API (TMDB)]
+      summary: Copy a TMDB title into CineTrack (Milestone 4)
+      description: |
+        Used by "Add to watchlist" on a TMDB search result. The server reads the title from TMDB (the client only
+        sends the id), stores it in `titles` and links genres whose names exist locally. 201 = added, 200 = it was already there.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mediaType, tmdbId]
+              properties:
+                mediaType: { type: string, enum: [movie, tv] }
+                tmdbId: { type: integer, minimum: 1 }
+            example: { mediaType: movie, tmdbId: 603 }
+      responses:
+        '200':
+          description: The title was already in CineTrack
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TitleResponse' }
+        '201':
+          description: The title was added
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TitleResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
         '500': { $ref: '#/components/responses/ServerError' }
   /external/titles/{mediaType}/{tmdbId}:
     get:
       tags: [External API (TMDB)]
+      security: [{ bearerAuth: [] }]
       summary: Details of one TMDB movie or TV show
       parameters:
         - name: mediaType
@@ -564,8 +774,15 @@ paths:
         '502': { $ref: '#/components/responses/BadGateway' }
         '503': { $ref: '#/components/responses/Unavailable' }
         '504': { $ref: '#/components/responses/Timeout' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: The token from POST /auth/login or POST /auth/register
   parameters:
     Id:
       name: id
@@ -613,6 +830,18 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Unauthorized:
+      description: Missing, invalid or expired token (401)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, message: Missing token. Please log in., errors: {} }
+    Forbidden:
+      description: Logged in, but not allowed - wrong role or another user's data (403)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { success: false, message: Only admin accounts may do this, errors: {} }
     Deleted:
       description: Deleted
       content:
@@ -649,6 +878,37 @@ components:
         isActive: { type: boolean }
         createdAt: { type: string, example: '2026-08-14 09:00:00' }
         updatedAt: { type: string, example: '2026-08-14 09:00:00' }
+    RegisterRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        email: { type: string, format: email, maxLength: 255 }
+        password: { type: string, minLength: 8, maxLength: 72, description: At least one letter and one number }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
+    AuthResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+        data:
+          type: object
+          properties:
+            token: { type: string, description: 'JWT, send it as  Authorization: Bearer <token>' }
+            expiresIn: { type: integer, description: Seconds until the token expires, example: 3600 }
+            user: { $ref: '#/components/schemas/User' }
+    MeUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        email: { type: string, format: email, maxLength: 255 }
+        currentPassword: { type: string, description: Needed together with newPassword }
+        newPassword: { type: string, minLength: 8, maxLength: 72 }
     UserCreate:
       type: object
       required: [name, email, password]
@@ -721,9 +981,9 @@ components:
         updatedAt: { type: string }
     WatchlistItemCreate:
       type: object
-      required: [userId, titleId]
+      required: [titleId]
       properties:
-        userId: { type: integer, minimum: 1 }
+        userId: { type: integer, minimum: 1, description: 'Optional; default = the logged-in user. Only admins may use another id.' }
         titleId: { type: integer, minimum: 1 }
         status: { $ref: '#/components/schemas/WatchStatus' }
         progressPct: { type: integer, minimum: 0, maximum: 100 }
@@ -747,9 +1007,9 @@ components:
         userName: { type: string, description: Only in the list endpoint }
     ReviewCreate:
       type: object
-      required: [userId, titleId, rating, body]
+      required: [titleId, rating, body]
       properties:
-        userId: { type: integer, minimum: 1 }
+        userId: { type: integer, minimum: 1, description: 'Optional; default = the logged-in user. Only admins may use another id.' }
         titleId: { type: integer, minimum: 1 }
         rating: { type: integer, minimum: 1, maximum: 5 }
         body: { type: string, minLength: 1, maxLength: 5000 }
@@ -767,6 +1027,7 @@ components:
         title: { type: string }
         releaseDate: { type: string, nullable: true }
         posterUrl: { type: string, nullable: true, description: Full image URL }
+        posterPath: { type: string, nullable: true, description: 'The short TMDB image path, e.g. /abc.jpg (stored in titles.posterPath on import)' }
         overview: { type: string }
         rating: { type: number, nullable: true, description: 'TMDB average rating from 0 to 10, one decimal' }
     ExternalTitleDetails:

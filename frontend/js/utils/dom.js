@@ -15,9 +15,10 @@ export function mountPage(container, className = 'page') {
   return page;
 }
 
+/** "2026-10-21" or "2026-10-21 09:00:00" (how MySQL sends dates) -> "21 Oct 2026". */
 export function formatDate(iso) {
   if (!iso) return '';
-  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  return new Date(String(iso).slice(0, 10)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
 export function initials(name) {

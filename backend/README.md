@@ -1,23 +1,23 @@
 # CineTrack backend
 
-Milestone 2 added the **database and the DAO layer**. Milestone 3 adds the **services, the FlightPHP REST API, the OpenAPI/Swagger documentation and the TMDB service**. Authentication and middleware come in M4.
+Milestone 2 added the **database and the DAO layer**. Milestone 3 added the **services, the FlightPHP REST API, the OpenAPI/Swagger documentation and the TMDB service**. Milestone 4 adds **JWT authentication, role authorization, request logging and central error handling** (see `middleware/README.md`).
 
 ```
-Fetch (frontend service) -> routes/ -> middleware/ -> services/ -> dao/ -> PDO / MySQL -> JSON
-                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^ M3 (middleware: M4)      ^^^^^ M2
+Fetch + JWT (frontend service) -> routes/ -> middleware/ -> services/ -> dao/ -> PDO / MySQL -> JSON
+                                  ^^^^^^^ M3  ^^^^^^^^^^ M4  ^^^^^^^^^ M3  ^^^^ M2
 ```
 
 | Folder        | Purpose                                                                  | Status |
 |---------------|--------------------------------------------------------------------------|--------|
 | `config/`     | `config.example.php` (committed), `config.php` (your real settings, **never committed**), `Config.php` (reads it), `Database.php` (creates the PDO connection) | done |
 | `dao/`        | `BaseDao` + `UserDao`, `TitleDao`, `GenreDao`, `TitleGenreDao`, `WatchlistItemDao`, `ReviewDao` | M2 done |
-| `tests/`      | `dao_test.php` (M2) and `api_test.php` + `fake_tmdb.php` (M3): plain PHP checks | done |
-| `routes/`     | FlightPHP routes, one file per entity plus `external.php` and `helpers.php` | M3 done |
-| `services/`   | One service per entity (`UserService` … `ReviewService`), `TmdbService`, and the helpers `Validator`, `Format`, `ApiException`; the only layer that calls DAOs | M3 done |
-| `bootstrap.php` | Loads Composer's autoloader, the config, the database class and all services | M3 done |
-| `middleware/` | JWT authentication, role authorization, request logging, error handling  | planned M4 |
-| `logs/`       | Runtime logs. Contents are git-ignored                                   | planned M4 |
-| `public/`     | `index.php` (entry point: CORS, JSON errors, routes) and `docs/index.html` (Swagger UI) | M3 done |
+| `tests/`      | `dao_test.php` (M2), `api_test.php` + `fake_tmdb.php` (M3), `auth_test.php` + `helpers.php` (M4): plain PHP checks | done |
+| `routes/`     | FlightPHP routes, one file per entity plus `external.php`, `auth.php` (M4) and `helpers.php` | M4 done |
+| `services/`   | One service per entity (`UserService` … `ReviewService`), `TmdbService`, `AuthService`, `Jwt`, `Logger` (M4), and the helpers `Validator`, `Format`, `ApiException`; the only layer that calls DAOs | M4 done |
+| `bootstrap.php` | Loads Composer's autoloader, the config, the database class, all services and the middleware | M4 done |
+| `middleware/` | `AuthMiddleware` (401), `RoleMiddleware` (403), `RequestLogger`, `ErrorHandler` | M4 done |
+| `logs/`       | `info.log` and `error.log`, written at runtime. Contents are git-ignored | M4 done |
+| `public/`     | `index.php` (entry point: middleware, CORS, routes) and `docs/index.html` (Swagger UI) | M4 done |
 | `openapi.yaml` | The OpenAPI 3 specification of every endpoint                           | M3 done |
 
 ## How the pieces work together
@@ -56,7 +56,7 @@ php -S localhost:8001 -t backend/public
 
 - Swagger UI: <http://localhost:8001/docs/> (loads the real `backend/openapi.yaml` through `/openapi`; the page needs internet for its CDN files).
 - TMDB: put your token in `backend/config/config.php` under `tmdb.api_read_token` (see the project README).
-- API test: `php backend/tests/api_test.php` (must end with "0 failed").
+- API tests: `php backend/tests/api_test.php` and `php backend/tests/auth_test.php` (each must end with "0 failed").
 
 ## How one request travels (M3)
 
@@ -69,3 +69,13 @@ Example `POST /reviews` with `{"userId":1,"titleId":3,"rating":4,"body":"Good"}`
 5. The route answers `201` with `{"success":true,"data":{...},"message":"..."}`. An `ApiException` is turned into the error JSON by the error handler in `public/index.php`; any other exception becomes a generic 500 (the real reason goes to the server log only).
 
 Notes: the URL `/openapi` has no `.yaml` ending on purpose (PHP's built-in server would answer such URLs with its own HTML 404 page). The Composer lock file is not committed because Packagist could not be reached where the project was developed; `composer install` creates it on your machine.
+
+## M4: how a protected request travels
+
+Example `PUT /watchlist-items/7` with `{"status":"completed"}` and the header `Authorization: Bearer <token>`:
+
+1. `public/index.php` has registered `RequestLogger` (it will write the request line at the very end) and `ErrorHandler`.
+2. Flight finds the route in `routes/watchlist-items.php`. Because of `->addMiddleware($requireLogin)`, `AuthMiddleware::before()` runs first: it checks the token's signature and expiry (`Jwt::decode`), loads user #1 from the database and stores it with `Flight::set('user', ...)`. No token or a bad one: `ApiException` 401.
+3. The route code loads item 7 and calls `requireOwnerOrAdmin($item['userId'])`. Item of another user and not an admin: `ApiException` 403.
+4. `WatchlistItemService::update()` validates and saves through the DAO, and the route answers 200.
+5. Any `ApiException` goes to `ErrorHandler`: the client gets `{"success":false,"message":...}`, and 401/403 are written to `logs/error.log`. At the end `RequestLogger` writes `PUT /watchlist-items/7 200 user=#1 ... role=user` to `logs/info.log`.

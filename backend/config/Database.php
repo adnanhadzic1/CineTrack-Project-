@@ -6,6 +6,7 @@
  * copy config.example.php to config.php and put your own values in it.
  */
 require_once __DIR__ . '/Config.php';
+require_once __DIR__ . '/../services/Logger.php';
 
 class Database
 {
@@ -32,8 +33,8 @@ class Database
                 PDO::MYSQL_ATTR_FOUND_ROWS   => true,                     // rowCount() counts matched rows, not only changed ones
             ]);
         } catch (PDOException $e) {
-            // The original message can contain the host or user name, so it goes to the server log only.
-            error_log('CineTrack database connection failed: ' . $e->getMessage());
+            // The original message can contain the host or user name, so it goes to logs/error.log only.
+            Logger::error('Database error: the connection failed - ' . $e->getMessage());
             throw new RuntimeException('Could not connect to the database.');
         }
     }

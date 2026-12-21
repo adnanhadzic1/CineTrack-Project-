@@ -1,13 +1,12 @@
 /**
- * Prototype state (Milestone 1).
+ * App state (Milestone 4): a copy of the logged-in user's data, loaded from the REST API.
  *
- * All "saved" changes live in this in-memory object and disappear when the page is refreshed.
- * Nothing is written to localStorage, a cookie or a server. In M4 this module is replaced by
- * calls to the REST API through the frontend service layer.
+ * loadAppData() fills it after login (and after a page refresh while the token is still valid).
+ * Every action below first sends an AJAX request; only when the backend answers with success is the local
+ * copy updated, so the screen always shows what is really stored in the database.
+ * The views read the data synchronously through the small selector functions.
  */
-import {
-  GENRES, TITLES, DEMO_USER, WATCHLIST_SEED, REVIEWS_SEED, ADMIN_USERS, OTHER_REVIEWS_SEED,
-} from './data/mock-data.js';
+import { apiRequest } from './services/api-service.js';
 
 export const STATUSES = [
   { value: 'planned',   label: 'Planned' },
@@ -16,28 +15,73 @@ export const STATUSES = [
 ];
 export const statusLabel = (value) => STATUSES.find((s) => s.value === value)?.label ?? value;
 
-const clone = (data) => JSON.parse(JSON.stringify(data));
-const today = () => new Date().toISOString().slice(0, 10);
+const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w342';
 
 export const state = {
-  // PROTOTYPE ONLY: a visual role preview. It does not grant any real permission.
-  // Real authorization is decided by the backend (JWT + role middleware) from M4 on.
-  role: 'user',
-  profile: clone(DEMO_USER),
-  genres: clone(GENRES),
-  titles: clone(TITLES),
-  watchlist: clone(WATCHLIST_SEED),
-  reviews: clone(REVIEWS_SEED),
-  users: clone(ADMIN_USERS),
-  otherReviews: clone(OTHER_REVIEWS_SEED),
+  user: null,        // the logged-in user from GET /auth/me: { id, name, email, role, isActive, createdAt }
+  loaded: false,     // true once loadAppData() has finished
+  genres: [],
+  titles: [],        // every title, each with genreIds (from GET /title-genres)
+  watchlist: [],     // the logged-in user's own watchlist items
+  reviews: [],       // the logged-in user's own reviews
 };
 
-// ---- tiny publish/subscribe so the navigation can refresh counts and the admin link ----
+// ---- tiny publish/subscribe so the navigation can refresh counts and the user chip ----
 const listeners = new Set();
 export const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 const notify = () => listeners.forEach((fn) => fn());
 
-const nextId = (list) => list.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+// ---- turning API rows into what the views use ----
+/** A stable colour for the poster placeholder, so a title looks the same on every page. */
+const hueFor = (id) => (Number(id) * 47) % 360;
+
+export function posterUrlOf(posterPath) {
+  if (!posterPath) return null;
+  return posterPath.startsWith('/') ? `${TMDB_IMAGE_BASE}${posterPath}` : posterPath;
+}
+
+function toTitle(row, genreIds = []) {
+  return {
+    id: row.id, tmdbId: row.tmdbId, mediaType: row.mediaType, title: row.title, releaseDate: row.releaseDate,
+    posterPath: row.posterPath, posterUrl: posterUrlOf(row.posterPath), hue: hueFor(row.id), createdAt: row.createdAt,
+    genreIds: row.genres ? row.genres.map((g) => g.id) : genreIds,
+  };
+}
+const toWatchItem = (row) => ({ ...row, progressNote: row.progressNote ?? '', addedAt: row.createdAt });
+const toReview = (row) => ({ ...row, text: row.body });
+
+// ---- loading ----
+/** Loads everything the app needs for the logged-in user. Throws an ApiError when a request fails. */
+export async function loadAppData() {
+  const [user, genres, titles, links] = await Promise.all([
+    apiRequest('/auth/me'), apiRequest('/genres'), apiRequest('/titles'), apiRequest('/title-genres'),
+  ]);
+  // The backend uses the user id from the token, so these return only the user's own rows.
+  const [watchlist, reviews] = await Promise.all([
+    apiRequest('/watchlist-items'), apiRequest(`/reviews?userId=${user.id}`),
+  ]);
+
+  const genreIdsByTitle = new Map();
+  links.forEach(({ titleId, genreId }) => genreIdsByTitle.set(titleId, [...(genreIdsByTitle.get(titleId) ?? []), genreId]));
+
+  Object.assign(state, {
+    user,
+    genres,
+    titles: titles.map((t) => toTitle(t, genreIdsByTitle.get(t.id) ?? [])),
+    watchlist: watchlist.map(toWatchItem),
+    reviews: reviews.map(toReview),
+    loaded: true,
+  });
+  notify();
+}
+
+/** Forget everything (log out or session expired). */
+export function clearAppData() {
+  Object.assign(state, { user: null, loaded: false, genres: [], titles: [], watchlist: [], reviews: [] });
+  notify();
+}
+
+export const isAdmin = () => state.user?.role === 'admin';
 
 // ---- selectors ----
 export const getTitle = (id) => state.titles.find((t) => t.id === Number(id));
@@ -45,7 +89,7 @@ export const getGenreName = (id) => state.genres.find((g) => g.id === id)?.name;
 export const genreNamesOf = (title) => title.genreIds.map(getGenreName).filter(Boolean);
 export const getWatchItemByTitle = (titleId) => state.watchlist.find((w) => w.titleId === Number(titleId));
 export const getReviewByTitle = (titleId) => state.reviews.find((r) => r.titleId === Number(titleId));
-export const releaseYear = (title) => title.releaseDate.slice(0, 4);
+export const releaseYear = (title) => (title.releaseDate ? title.releaseDate.slice(0, 4) : 'Unknown year');
 
 export function watchlistStats() {
   const count = (status) => state.watchlist.filter((w) => w.status === status).length;
@@ -65,151 +109,96 @@ export function progressSummary(item) {
   return '';
 }
 
-// ---- watchlist actions ----
-export function addToWatchlist(titleId, status = 'planned') {
-  if (getWatchItemByTitle(titleId)) return null; // one row per user + title (unique constraint in the planned DB)
-  const item = {
-    id: nextId(state.watchlist), titleId: Number(titleId), status,
-    progressPct: status === 'completed' ? 100 : 0, progressNote: '',
-    addedAt: today(), updatedAt: today(),
-  };
+// ---- watchlist actions (POST / PUT / DELETE /watchlist-items) ----
+export async function addToWatchlist(titleId, status = 'planned') {
+  const row = await apiRequest('/watchlist-items', { method: 'POST', body: { titleId: Number(titleId), status } });
+  const item = toWatchItem(row);
   state.watchlist.push(item);
   notify();
   return item;
 }
 
-export function setWatchStatus(itemId, status) {
-  const item = state.watchlist.find((w) => w.id === Number(itemId));
-  if (!item) return null;
-  const previousStatus = item.status;
-  item.status = status;
-  if (status === 'completed') {
-    item.progressPct = 100;
-  } else if (status === 'planned') {
-    item.progressPct = 0;
-    item.progressNote = '';
-  } else if (status === 'watching' && previousStatus === 'completed') {
-    // A finished title that is watched again starts from the beginning.
-    item.progressPct = 0;
-    item.progressNote = '';
-  }
-  item.updatedAt = today();
+export async function setWatchStatus(itemId, status) {
+  const current = state.watchlist.find((w) => w.id === Number(itemId));
+  const body = { status };
+  // A finished title that is watched again starts from the beginning.
+  if (status === 'watching' && current?.status === 'completed') Object.assign(body, { progressPct: 0, progressNote: null });
+  if (status === 'planned') body.progressNote = null;
+  const item = toWatchItem(await apiRequest(`/watchlist-items/${Number(itemId)}`, { method: 'PUT', body }));
+  state.watchlist = state.watchlist.map((w) => (w.id === item.id ? item : w));
   notify();
   return item;
 }
 
-export function removeFromWatchlist(itemId) {
-  const before = state.watchlist.length;
+export async function removeFromWatchlist(itemId) {
+  await apiRequest(`/watchlist-items/${Number(itemId)}`, { method: 'DELETE' });
   state.watchlist = state.watchlist.filter((w) => w.id !== Number(itemId));
   notify();
-  return state.watchlist.length < before;
 }
 
-// ---- review actions ----
-export function saveReview({ id, titleId, rating, text }) {
-  if (id) {
-    const review = state.reviews.find((r) => r.id === Number(id));
-    if (!review) return null;
-    Object.assign(review, { rating, text, updatedAt: today() });
-    notify();
-    return review;
-  }
-  if (getReviewByTitle(titleId)) return null; // one review per user + title
-  const review = { id: nextId([...state.reviews, ...state.otherReviews]), titleId: Number(titleId), rating, text, createdAt: today(), updatedAt: today() };
-  state.reviews.push(review);
+// ---- review actions (POST / PUT / DELETE /reviews) ----
+export async function saveReview({ id, titleId, rating, text }) {
+  const row = id
+    ? await apiRequest(`/reviews/${Number(id)}`, { method: 'PUT', body: { rating, body: text } })
+    : await apiRequest('/reviews', { method: 'POST', body: { titleId: Number(titleId), rating, body: text } });
+  const review = toReview(row);
+  state.reviews = [...state.reviews.filter((r) => r.id !== review.id), review];
   notify();
   return review;
 }
 
-export function deleteReview(id) {
+export async function deleteReview(id) {
+  await apiRequest(`/reviews/${Number(id)}`, { method: 'DELETE' });
   state.reviews = state.reviews.filter((r) => r.id !== Number(id));
-  state.otherReviews = state.otherReviews.filter((r) => r.id !== Number(id));
   notify();
 }
 
-// ---- profile ----
-export function saveProfile({ name, email, bio }) {
-  Object.assign(state.profile, { name, email, bio });
-  const me = state.users.find((u) => u.id === state.profile.id);
-  if (me) Object.assign(me, { name, email });
+// ---- own account (PUT /auth/me) ----
+export async function saveProfile({ name, email }) {
+  state.user = await apiRequest('/auth/me', { method: 'PUT', body: { name, email } });
   notify();
 }
 
-// ---- role preview (visual only) ----
-export function setRolePreview(role) {
-  state.role = role === 'admin' ? 'admin' : 'user';
+export async function changePassword(currentPassword, newPassword) {
+  await apiRequest('/auth/me', { method: 'PUT', body: { currentPassword, newPassword } });
+}
+
+// ---- external API (TMDB through our backend) ----
+export function searchTmdb(query) {
+  return apiRequest(`/external/titles/search?query=${encodeURIComponent(query)}`);
+}
+
+export function tmdbDetails(title) {
+  return apiRequest(`/external/titles/${title.mediaType}/${title.tmdbId}`);
+}
+
+/** Copies a TMDB result into CineTrack (or finds it, if it is already there) and returns the local title. */
+export async function importTmdbTitle(mediaType, tmdbId) {
+  const title = toTitle(await apiRequest('/external/titles/import', { method: 'POST', body: { mediaType, tmdbId } }));
+  state.titles = [...state.titles.filter((t) => t.id !== title.id), title];
+  notify();
+  return title;
+}
+
+// ---- catalogue changes made in the admin panel ----
+/** Reloads titles and genres after an admin changed them, so every page shows the new catalogue. */
+export async function reloadCatalogue() {
+  const [genres, titles, links] = await Promise.all([apiRequest('/genres'), apiRequest('/titles'), apiRequest('/title-genres')]);
+  const genreIdsByTitle = new Map();
+  links.forEach(({ titleId, genreId }) => genreIdsByTitle.set(titleId, [...(genreIdsByTitle.get(titleId) ?? []), genreId]));
+  state.genres = genres;
+  state.titles = titles.map((t) => toTitle(t, genreIdsByTitle.get(t.id) ?? []));
+  // A deleted title also removes the user's own watchlist items and reviews (ON DELETE CASCADE in the database).
+  const ids = new Set(state.titles.map((t) => t.id));
+  state.watchlist = state.watchlist.filter((w) => ids.has(w.titleId));
+  state.reviews = state.reviews.filter((r) => ids.has(r.titleId));
   notify();
 }
 
-// ---- admin prototype actions (mirror ON DELETE CASCADE rules of the planned database) ----
-export function adminSaveTitle({ id, title, mediaType, releaseDate }) {
-  if (id) {
-    const t = getTitle(id);
-    if (!t) return null;
-    Object.assign(t, { title, mediaType, releaseDate });
-    notify();
-    return t;
-  }
-  const created = {
-    id: nextId(state.titles), tmdbId: null, mediaType, title, releaseDate, rating: 0, popularity: 0,
-    runtimeMinutes: null, seasons: null, genreIds: [], hue: Math.floor(Math.random() * 360), posterUrl: null,
-    overview: 'No description yet.',
-  };
-  state.titles.push(created);
-  notify();
-  return created;
-}
-
-export function adminDeleteTitle(id) {
-  const titleId = Number(id);
-  state.titles = state.titles.filter((t) => t.id !== titleId);
-  state.watchlist = state.watchlist.filter((w) => w.titleId !== titleId);
-  state.reviews = state.reviews.filter((r) => r.titleId !== titleId);
-  state.otherReviews = state.otherReviews.filter((r) => r.titleId !== titleId);
+/** Reloads the logged-in user's own watchlist and reviews (after an admin changed someone's data). */
+export async function reloadOwnData() {
+  const [watchlist, reviews] = await Promise.all([apiRequest('/watchlist-items'), apiRequest(`/reviews?userId=${state.user.id}`)]);
+  state.watchlist = watchlist.map(toWatchItem);
+  state.reviews = reviews.map(toReview);
   notify();
 }
-
-export function adminSaveGenre({ id, name }) {
-  if (id) {
-    const g = state.genres.find((x) => x.id === Number(id));
-    if (!g) return null;
-    g.name = name;
-    notify();
-    return g;
-  }
-  const created = { id: nextId(state.genres), name };
-  state.genres.push(created);
-  notify();
-  return created;
-}
-
-export function adminDeleteGenre(id) {
-  const genreId = Number(id);
-  state.genres = state.genres.filter((g) => g.id !== genreId);
-  state.titles.forEach((t) => { t.genreIds = t.genreIds.filter((g) => g !== genreId); });
-  notify();
-}
-
-export function adminSetUserRole(id, role) {
-  const user = state.users.find((u) => u.id === Number(id));
-  if (user) { user.role = role; notify(); }
-}
-
-export function adminToggleUserActive(id) {
-  const user = state.users.find((u) => u.id === Number(id));
-  if (user) { user.active = !user.active; notify(); }
-}
-
-export function adminDeleteUser(id) {
-  const userId = Number(id);
-  state.users = state.users.filter((u) => u.id !== userId);
-  state.otherReviews = state.otherReviews.filter((r) => r.userId !== userId);
-  notify();
-}
-
-/** All reviews as the admin moderation table sees them (demo user's reviews + other users'). */
-export function allReviewsForAdmin() {
-  const mine = state.reviews.map((r) => ({ ...r, userId: state.profile.id }));
-  return [...mine, ...state.otherReviews].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-export const getUserName = (id) => state.users.find((u) => u.id === Number(id))?.name ?? 'Unknown user';
